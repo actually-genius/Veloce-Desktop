@@ -4,6 +4,31 @@ All notable changes to Veloce Desktop are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.24] - 2026-12-27
+
+### Added
+- **Tor ↔ Psiphon chaining in both profile forms**: the Tor form's
+  Chain mode now includes **Psiphon after Tor** and **Tor after
+  Psiphon** (plus **Aether after Tor**, previously universal-chain
+  only), and the Psiphon form's Chain mode includes **Tor after
+  Psiphon** and **Psiphon after Tor**, with the other hop's exit
+  region/country and Tor bridges editable in the form. Wiring reuses
+  the existing mechanisms: a child exit (Psiphon/Aether after Tor)
+  dials through Tor via the chain inbound and `--upstream`; Tor
+  after Psiphon detours through the Psiphon SOCKS listener.
+- **Every partner in the universal Chain picker**: Psiphon and Tor
+  profiles now always appear in the Chain partner list of
+  Manual/VPN/Aether/etc. forms, even when they carry their own
+  chain. A chained partner is labeled **alone hop (its own chain is
+  not used)** and contributes its core alone (region/exit country/
+  bridges kept); its saved chain is neither used nor changed, and
+  chains stay exactly two hops. Picking a built-in Tor/Psiphon chain
+  mode visibly resets the universal Chain to Alone and vice versa.
+  Default stays Alone, saved modes keep working, and connecting
+  never asks. See [docs/Chaining.md](docs/Chaining.md).
+
+---
+
 ## [0.3.23] - 2026-12-27
 
 ### Added

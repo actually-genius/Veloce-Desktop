@@ -129,6 +129,8 @@ const delayTestable = (n: Server, all: Server[] = []) => {
     !noDelayTest.includes(n.raw.psiphon?.server?.type) &&
     !noDelayTest.includes(n.raw.psiphon?.vless?.type) &&
     !noDelayTest.includes(n.raw.tor?.server?.type) &&
+    // A Psiphon profile chained with Tor has a Tor hop: no test.
+    !["tor-after", "after-tor"].includes(n.raw.psiphon?.mode) &&
     // A chained profile is tested through both hops; an endpoint
     // or Tor partner has no delay test, like the profile itself.
     !(chainOf(n).mode !== "alone" && (!partner || noDelayTest.includes(partner.raw.type)))

@@ -884,6 +884,24 @@ test("Psiphon modes, validation and stable identity", async () => {
     }),
     /cannot ride Psiphon/,
   );
+  // Tor chains in both directions, with Tor hop settings kept.
+  for (const mode of ["tor-after", "after-tor"]) {
+    const settings = { ...base, mode, torExitCountry: "nl", torBridges: "" };
+    assert.equal(psiphonError(settings), "", mode);
+    const torRaw = psiphonRaw("Chain", settings, "id-9");
+    assert.equal(torRaw.psiphon.mode, mode);
+    assert.equal(torRaw.psiphon.torExitCountry, "NL");
+    assert.equal(psiphonSettings(torRaw).mode, mode);
+    assert.deepEqual(nativePsiphon(JSON.stringify(torRaw)), { outbounds: [torRaw] });
+  }
+  assert.match(
+    psiphonError({ ...base, mode: "tor-after", torExitCountry: "NLD" }),
+    /Tor exit country/,
+  );
+  assert.match(
+    psiphonError({ ...base, mode: "after-tor", torBridges: "not a bridge" }),
+    /bridge/,
+  );
   const raw = psiphonRaw("Chain", { ...base, mode: "after-aether" }, "id-9");
   assert.equal(raw.psiphon.region, "DE");
   const nodes = unpack({ outbounds: [raw] }, "src");
@@ -948,11 +966,28 @@ test("SSTP, MASQUE and Tailscale manual validation", () => {
 });
 test("Tor modes, validation and stable identity", () => {
   const server = { type: "trojan", tag: "T", server: "t.example.com", server_port: 443 };
-  for (const mode of ["alone", "server-after", "tor-after", "tor-aether"]) {
-    const settings = { ...torSettings({}), mode, server, exitCountry: "de" };
+  for (const mode of [
+    "alone",
+    "server-after",
+    "tor-after",
+    "tor-aether",
+    "aether-after",
+    "psiphon-after",
+    "tor-after-psiphon",
+  ]) {
+    const settings = {
+      ...torSettings({}),
+      mode,
+      server,
+      exitCountry: "de",
+      psiphonRegion: "nl",
+    };
     assert.equal(torError(settings), "", mode);
     const raw = torRaw("My Tor", settings, "tor-1");
     assert.equal(raw.tor.exitCountry, "DE");
+    assert.equal(raw.tor.mode, mode);
+    assert.equal(raw.tor.psiphonRegion, "NL");
+    assert.equal(torSettings(raw).mode, mode);
     const nodes = unpack({ outbounds: [raw] }, "src");
     assert.equal(nodes[0].raw.type, "tor");
     // Renaming keeps identity via tor_id.
@@ -960,6 +995,19 @@ test("Tor modes, validation and stable identity", () => {
     assert.equal(renamed[0].id, nodes[0].id);
   }
   assert.match(torError({ ...torSettings({}), mode: "server-after" }), /other hop/);
+  assert.match(
+    torError({ ...torSettings({}), mode: "psiphon-after", psiphonRegion: "NLD" }),
+    /Psiphon region/,
+  );
+  // Aether after Tor cannot ride Tor over WireGuard.
+  assert.match(
+    torError({
+      ...torSettings({}),
+      mode: "aether-after",
+      aether: { ...torSettings({}).aether, protocol: "wg" },
+    }),
+    /MASQUE/,
+  );
   assert.match(torError({ ...torSettings({}), exitCountry: "DEU" }), /exit country/);
   assert.match(torError({ ...torSettings({}), bridges: "not a bridge" }), /bridge/);
   assert.equal(
@@ -1314,6 +1362,10 @@ import {
   chainOf,
   chainError,
   chainPartnerOk,
+  partnerAloneHop,
+  alonePartner,
+  psiphonModes,
+  torModes,
   isAlone,
   withChainNode,
   isTunnelSetting,
@@ -1353,14 +1405,22 @@ test("universal chain: alone default, after/before resolve partner by id", () =>
     assert.equal(chainError(chained, chained.chain, generic), "", self.raw.type);
   }
 });
-test("universal chain: partner must be alone, no cycles, honest limits", () => {
+test("universal chain: chained partner is an alone hop, honest limits", () => {
   const generic = nodeOf("g1", { type: "vless", tag: "G", server: "g.example.com", server_port: 443 });
   const chainedPartner = { ...nodeOf("g2", { type: "trojan", tag: "H", server: "h.example.com", server_port: 443 }),
     chain: { mode: "after", partnerId: "g1", partnerName: "G" } };
   const chain = { mode: "after", partnerId: "g2", partnerName: "H" };
   assert.equal(isAlone(chainedPartner), false);
-  assert.equal(chainPartnerOk(chainedPartner), false);
-  assert.match(chainError(generic, chain, chainedPartner), /must be alone/);
+  // Every partner is offered, Psiphon/Tor included; a chained one
+  // is labeled and used as a single alone hop.
+  assert.equal(chainPartnerOk(chainedPartner), true);
+  assert.equal(partnerAloneHop(chainedPartner), true);
+  assert.equal(chainError(generic, chain, chainedPartner), "");
+  const sent = withChainNode({ ...generic, chain }, [generic, chainedPartner]);
+  assert.equal(sent.chainNode.id, "g2");
+  assert.equal(sent.chainNode.chain.mode, "alone");
+  // The saved partner keeps its own chain untouched.
+  assert.equal(chainedPartner.chain.mode, "after");
   // Deleted partner and self-chain fail clearly, never silently alone.
   assert.match(chainError(generic, chain, null), /no longer exists/);
   assert.throws(() => withChainNode({ ...generic, chain }, [generic]), /no longer exists/);
@@ -1376,7 +1436,31 @@ test("universal chain: partner must be alone, no cycles, honest limits", () => {
   assert.equal(chainError(generic, { mode: "after", partnerId: "a3", partnerName: "A3" }, wgAether), "");
   const psiphonBusy = nodeOf("p1", psiphonRaw2("P", { mode: "after-aether", region: "", serverLink: "", server: null, aether: aetherDefaults }, "p1"));
   assert.match(chainError(psiphonBusy, { mode: "after", partnerId: "g1", partnerName: "G" }, generic), /not both/);
-  assert.equal(chainPartnerOk(psiphonBusy), false);
+  // As a partner, a busy Psiphon is listed and used alone (region
+  // kept, saved mode untouched) — never silently hidden/overwritten.
+  assert.equal(chainPartnerOk(psiphonBusy), true);
+  assert.equal(partnerAloneHop(psiphonBusy), true);
+  const alone = alonePartner(psiphonBusy);
+  assert.equal(alone.raw.psiphon.mode, "alone");
+  assert.equal(psiphonBusy.raw.psiphon.mode, "after-aether");
+  // Built-in Tor/Psiphon mode lists cover each other both ways.
+  assert.ok(psiphonModes.includes("tor-after") && psiphonModes.includes("after-tor"));
+  assert.ok(
+    torModes.includes("psiphon-after") &&
+      torModes.includes("tor-after-psiphon") &&
+      torModes.includes("aether-after"),
+  );
+  // v2ray-style generic profile chaining with busy Psiphon/Tor.
+  const torBusy = nodeOf("t9", torRaw("TB", { mode: "psiphon-after", exitCountry: "DE", bridges: "", serverLink: "", server: null, aether: aetherDefaults, psiphonRegion: "NL" }, "t9"));
+  for (const partner of [psiphonBusy, torBusy]) {
+    assert.equal(chainPartnerOk(partner), true, partner.raw.type);
+    for (const mode of ["after", "before"]) {
+      const chained = { ...generic, chain: { mode, partnerId: partner.id, partnerName: partner.name } };
+      assert.equal(chainError(chained, chained.chain, partner), "", mode);
+      const node = withChainNode(chained, [generic, partner]).chainNode;
+      assert.equal(node.raw[partner.raw.type].mode, "alone");
+    }
+  }
 });
 test("routing settings reconnect set and reset clones customRules", () => {
   for (const key of ["regional", "region", "customRules", "bypassLan", "apps", "processes", "dns", "mode", "webrtc", "geoIp", "geoSite"])

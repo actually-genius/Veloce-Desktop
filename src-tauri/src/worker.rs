@@ -1145,7 +1145,10 @@ impl Session {
             if crate::aether::is_aether(&check.node)
                 || crate::aether::is_psiphon(&check.node)
                 || (config::is_tor_profile(&check.node)
-                    && config::tor_mode(&check.node) == "tor-aether")
+                    && matches!(
+                        config::tor_mode(&check.node).as_str(),
+                        "tor-aether" | "aether-after" | "psiphon-after" | "tor-after-psiphon"
+                    ))
                 || config::chain_mode(&check.node) != "alone"
             {
                 check.aether_port = Some(1);
@@ -1170,9 +1173,38 @@ impl Session {
          * sing-box (with its chain inbound) must start first and
          * Psiphon is spawned after the core is ready, below.
          */
+        // Psiphon after server/Tor: Psiphon dials through the
+        // embedded first hop, so it starts after the core.
         let psiphon_after_server = crate::aether::is_psiphon(&req.node)
-            && crate::aether::psiphon_mode(&req.node) == "after-server"
+            && matches!(
+                crate::aether::psiphon_mode(&req.node).as_str(),
+                "after-server" | "after-tor"
+            )
             && config::chain_mode(&req.node) == "alone";
+        // Tor profile with a child exit (Psiphon/Aether after Tor):
+        // the child dials through Tor, so it starts after the core
+        // with --upstream, like a universal chain child exit.
+        let tor_child_exit: Option<(String, Value)> = if config::is_tor_profile(&req.node)
+            && config::chain_mode(&req.node) == "alone"
+        {
+            match config::tor_mode(&req.node).as_str() {
+                "psiphon-after" => Some((
+                    "psiphon".into(),
+                    json!({"raw": {
+                        "type": "psiphon",
+                        "tag": req.node["raw"]["tag"],
+                        "psiphon": {"mode": "alone", "region": req.node["raw"]["tor"]["psiphonRegion"]},
+                    }}),
+                )),
+                "aether-after" => Some((
+                    "aether".into(),
+                    json!({"raw": {"type": "aether", "tag": "Aether", "aether": req.node["raw"]["tor"]["aether"]}}),
+                )),
+                _ => None,
+            }
+        } else {
+            None
+        };
         /*
          * Universal chain child plan: a synthetic Psiphon <->
          * Aether profile starts before the core like a legacy
@@ -1189,6 +1221,8 @@ impl Session {
         // (kind, node) of a child that must start after the core.
         let after_child: Option<(String, Value)> = if psiphon_after_server {
             Some(("psiphon".into(), req.node.clone()))
+        } else if tor_child_exit.is_some() {
+            tor_child_exit.clone()
         } else if let Some((kind, node, true)) = &chain_child {
             Some((kind.clone(), node.clone()))
         } else {
@@ -1201,6 +1235,11 @@ impl Session {
         let tor_aether = chain.is_none()
             && config::is_tor_profile(&req.node)
             && config::tor_mode(&req.node) == "tor-aether";
+        // Psiphon before Tor: the child starts before the core and
+        // Tor detours through its SOCKS listener.
+        let tor_after_psiphon = chain.is_none()
+            && config::is_tor_profile(&req.node)
+            && config::tor_mode(&req.node) == "tor-after-psiphon";
         let aether = if let Some(synthetic) = &synthetic {
             let started =
                 crate::aether::start_psiphon(&root, base, synthetic, probe, cancel, None, None)?;
@@ -1214,6 +1253,16 @@ impl Session {
             } else {
                 crate::aether::start_psiphon(&root, base, node, probe, cancel, None, None)?
             };
+            req.aether_port = Some(started.port);
+            Some(started)
+        } else if tor_after_psiphon {
+            let synthetic = json!({"raw": {
+                "type": "psiphon",
+                "tag": req.node["raw"]["tag"],
+                "psiphon": {"mode": "alone", "region": req.node["raw"]["tor"]["psiphonRegion"]},
+            }});
+            let started =
+                crate::aether::start_psiphon(&root, base, &synthetic, probe, cancel, None, None)?;
             req.aether_port = Some(started.port);
             Some(started)
         } else if tor_aether {

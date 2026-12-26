@@ -23,6 +23,7 @@ VPN client powered by the embedded Hiddify (x-ray, sing-box) and Aether cores. S
 | [Installation](Installation.md) | Detailed install, update and uninstall for Windows (setup + desktop-shortcut checkbox, portable), Linux (AppImage, .deb, .rpm, tar.gz) and macOS (.dmg/.zip, Gatekeeper) |
 | [Getting Started](Getting-Started.md) | Install, import a subscription or link, first connection, VPN vs System Proxy vs Proxy |
 | [Profiles and subscriptions](Profiles.md) | Every import format, protocol coverage, manual servers |
+| [Chaining](Chaining.md) | Universal two-hop chain, Tor/Psiphon/Aether chain modes in both directions, alone-hop partners |
 | [Region Routing](Region-Routing.md) | Iran, China, Russia, Afghanistan, Indonesia, Turkey, Brazil and Other; Off / Automatic / Custom, GeoSite and GeoIP; custom routing rules; WebRTC route (proxy / direct / block) |
 | [Desktop update](Desktop-Update.md) | Core logs, manual ALPN/headers/allowInsecure and DNS separation |
 | [DNS](DNS.md) | Resolver, bootstrap DNS, FakeDNS, direct DNS and IP strategy |

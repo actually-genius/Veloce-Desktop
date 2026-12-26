@@ -594,8 +594,11 @@ fn spawn_and_wait(
  * alone, server-after (any sing-box server dialed through Psiphon),
  * after-server (Psiphon dialed through that server via --upstream),
  * aether-after (WARP
- * dialed through Psiphon, --psiphon-reverse) and after-aether
- * (Psiphon carried inside WARP, --psiphon).
+ * dialed through Psiphon, --psiphon-reverse), after-aether
+ * (Psiphon carried inside WARP, --psiphon), tor-after (Tor
+ * dialed through Psiphon; sing-box detours Tor via this SOCKS
+ * listener) and after-tor (Psiphon dialed through Tor via
+ * --upstream, like after-server).
  */
 #[cfg(windows)]
 pub const PSIPHON_BIN: &str = "psiphon-tunnel-core.exe";
@@ -648,7 +651,13 @@ impl PsiphonSettings {
         };
         if !matches!(
             s.mode.as_str(),
-            "alone" | "server-after" | "after-server" | "aether-after" | "after-aether"
+            "alone"
+                | "server-after"
+                | "after-server"
+                | "aether-after"
+                | "after-aether"
+                | "tor-after"
+                | "after-tor"
         ) {
             return Err("Invalid Psiphon mode".into());
         }
@@ -713,7 +722,7 @@ pub fn start_psiphon(
         common.push(settings.region.clone());
     }
     let (args, port) = match settings.mode.as_str() {
-        "alone" | "server-after" | "after-server" => {
+        "alone" | "server-after" | "after-server" | "tor-after" | "after-tor" => {
             let port = match socks_port {
                 Some(port) => port,
                 None => free_port()?,
@@ -731,7 +740,8 @@ pub fn start_psiphon(
              * chain partner served on the chain inbound (mode
              * alone with an upstream port set).
              */
-            if settings.mode == "after-server" || upstream.is_some() {
+            if matches!(settings.mode.as_str(), "after-server" | "after-tor") || upstream.is_some()
+            {
                 let upstream = upstream.ok_or("Psiphon chain inbound is not running")?;
                 args.push("--upstream".into());
                 args.push(format!("socks5://127.0.0.1:{upstream}"));

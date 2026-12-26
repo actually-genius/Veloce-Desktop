@@ -1,7 +1,7 @@
 # FAQ
 
 **Is there a downloadable release?**
-Yes — version 0.3.23 packages are published on
+Yes — version 0.3.24 packages are published on
 [GitHub Releases](https://github.com/frank-vpl/Veloce-Desktop/releases).
 
 **System Proxy or TUN?**
@@ -63,9 +63,11 @@ System Proxy/TUN modes and per-process routing instead of Android's per-app VPN.
 Yes — every Manual, VPN, Aether, Psiphon and Tor profile has a **Chain** select in its
 add/edit form, default **Alone (no chain)**. **After partner** goes through the partner
 first and exits here; **Before partner** exits through the partner. The partner can be
-any other alone profile (any protocol, Aether, Psiphon or Tor) and is resolved by id at
+any other profile (any protocol, Aether, Psiphon or Tor — chained partners are
+labeled and used as a single alone hop, their own chain neither used nor changed)
+and is resolved by id at
 connect time. Limits: Bond cannot chain, two Aether or two Psiphon profiles cannot chain
-together, the partner must be alone (exactly two hops), Aether as the exit needs
+together, chains are exactly two hops, Aether as the exit needs
 MASQUE/Gool/MASQUE-in-MASQUE, and a Psiphon/Tor profile uses either its built-in chain
 mode or the universal chain, not both.
 

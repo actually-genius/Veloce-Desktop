@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version such as 0.3.23 or v0.3.23
-        default: "0.3.23"
+        description: Version such as 0.3.24 or v0.3.24
+        default: "0.3.24"
         required: true
         type: string
       publish:

@@ -229,7 +229,8 @@ pub fn is_tor_profile(node: &V) -> bool {
 }
 pub fn tor_mode(node: &V) -> String {
     match node["raw"]["tor"]["mode"].as_str().unwrap_or("alone") {
-        mode @ ("alone" | "server-after" | "tor-after" | "tor-aether") => mode.to_owned(),
+        mode @ ("alone" | "server-after" | "tor-after" | "tor-aether" | "aether-after"
+        | "psiphon-after" | "tor-after-psiphon") => mode.to_owned(),
         _ => "alone".to_owned(),
     }
 }
@@ -276,9 +277,10 @@ fn state_dir(req: &Request, kind: &str, raw: &V) -> String {
 /*
  * Validate a Tor profile and build its sing-box tor outbound.
  * Bridges go through extra_args so several lines keep their order;
- * the exit country is a torrc option. Aether after Tor is the
- * universal chain (the child dials through Tor via --upstream), and
- * obfs4/snowflake pluggable transports are not bundled.
+ * the exit country is a torrc option. Aether/Psiphon after Tor run
+ * as child cores dialing through Tor via --upstream (built-in
+ * modes, like the universal chain), and obfs4/snowflake pluggable
+ * transports run through the bundled lyrebird.
  */
 pub fn tor_dir(root: &Path) -> std::path::PathBuf {
     // macOS ships both arches side by side; elsewhere one tree.
@@ -869,6 +871,25 @@ fn internal_alone(node: &V) -> bool {
         _ => true,
     }
 }
+/*
+ * The partner as a single alone hop: its own universal chain and
+ * Psiphon/Tor built-in mode are set aside (region, exit country
+ * and bridges kept), so a chained partner contributes exactly one
+ * hop and its saved profile is never modified.
+ */
+pub fn alone_partner(mut node: V) -> V {
+    node["chain"] = json!({"mode": "alone", "partnerId": "", "partnerName": ""});
+    match node_kind(&node).as_str() {
+        "psiphon" if node["raw"]["psiphon"].is_object() => {
+            node["raw"]["psiphon"]["mode"] = json!("alone");
+        }
+        "tor" if node["raw"]["tor"].is_object() => {
+            node["raw"]["tor"]["mode"] = json!("alone");
+        }
+        _ => {}
+    }
+    node
+}
 fn has_deps(node: &V) -> bool {
     node["deps"].as_object().is_some_and(|deps| {
         deps.values()
@@ -912,9 +933,13 @@ pub fn chain_info(req: &Request) -> Result<Option<ChainInfo>> {
     if has_deps(&partner) {
         return Err("This partner cannot be chained".into());
     }
-    if chain_mode(&partner) != "alone" || !internal_alone(&partner) {
-        return Err("The chain partner must be alone: remove its own chain first".into());
-    }
+    /*
+     * A partner carrying its own chain is used as a single alone
+     * hop: the frontend sends it already normalized, and this
+     * normalizes again so no caller can chain further than two
+     * hops or overwrite the partner's saved mode.
+     */
+    let partner = alone_partner(partner);
     if !internal_alone(&req.node) {
         return Err("Use either the built-in chain mode or the universal chain, not both".into());
     }
@@ -1209,9 +1234,29 @@ pub fn build(
                 selected["__psiphon_socks"] = psiphon_socks;
             }
             /*
-             * Psiphon after server and the Aether/Psiphon modes serve
-             * the finished chain on the SOCKS listener itself; the
-             * embedded server is added as a chain outbound below.
+             * Tor after Psiphon: the Tor outbound detours through
+             * the Psiphon SOCKS listener, so Tor is the exit. The
+             * Tor hop settings are embedded in the Psiphon profile.
+             */
+            "tor-after" => {
+                let tor_node = json!({"raw": {
+                    "type": "tor",
+                    "tag": n["raw"]["tag"],
+                    "tor": {
+                        "mode": "alone",
+                        "exitCountry": n["raw"]["psiphon"]["torExitCountry"],
+                        "bridges": n["raw"]["psiphon"]["torBridges"],
+                    },
+                }});
+                selected = tor_outbound(req, root, &tor_node, "v-selected", Some("v-psiphon"))?;
+                selected_kind = "tor".to_owned();
+                selected["__psiphon_socks"] = psiphon_socks;
+            }
+            /*
+             * Psiphon after server/Tor and the Aether/Psiphon modes
+             * serve the finished chain on the SOCKS listener itself;
+             * the embedded server (or Tor) is added as the v-chain
+             * outbound below and Psiphon dials through it.
              */
             _ => {
                 selected = psiphon_socks;
@@ -1294,6 +1339,76 @@ pub fn build(
                 }
                 selected = tor_outbound(req, root, n, "v-selected", Some("v-chain"))?;
                 selected_kind = "tor".to_owned();
+            }
+            "tor-after-psiphon" => {
+                // Psiphon first, Tor exit: Psiphon runs as the
+                // usual child process and Tor dials through its
+                // SOCKS listener.
+                let synthetic = json!({"raw": {
+                    "type": "psiphon",
+                    "tag": n["raw"]["tag"],
+                    "psiphon": {"mode": "alone", "region": n["raw"]["tor"]["psiphonRegion"]},
+                }});
+                crate::aether::PsiphonSettings::parse(&synthetic)?;
+                let port = req
+                    .aether_port
+                    .filter(|p| *p != 0)
+                    .ok_or("Psiphon core is not running")?;
+                extra_out.push(json!({
+                    "type": "socks",
+                    "tag": "v-psiphon",
+                    "server": "127.0.0.1",
+                    "server_port": port,
+                    "version": "5",
+                }));
+                selected = tor_outbound(req, root, n, "v-selected", Some("v-psiphon"))?;
+                selected_kind = "tor".to_owned();
+            }
+            "psiphon-after" | "aether-after" => {
+                /*
+                 * Tor first, Psiphon/Aether exit: the child core
+                 * dials out through Tor, served on the chain
+                 * inbound (--upstream), exactly like a universal
+                 * chain child exit. v-selected is the child's SOCKS
+                 * listener with no detour; Tor is v-chain.
+                 */
+                if mode == "psiphon-after" {
+                    let synthetic = json!({"raw": {
+                        "type": "psiphon",
+                        "tag": n["raw"]["tag"],
+                        "psiphon": {"mode": "alone", "region": n["raw"]["tor"]["psiphonRegion"]},
+                    }});
+                    crate::aether::PsiphonSettings::parse(&synthetic)?;
+                } else {
+                    let synthetic =
+                        json!({"raw": {"type": "aether", "aether": n["raw"]["tor"]["aether"]}});
+                    let settings = crate::aether::Settings::parse(&synthetic)?;
+                    if matches!(settings.protocol.as_str(), "wg" | "gool-classic") {
+                        return Err("Aether after another hop needs MASQUE, Gool or MASQUE-in-MASQUE; WireGuard cannot ride an upstream proxy".into());
+                    }
+                }
+                let port =
+                    req.aether_port
+                        .filter(|p| *p != 0)
+                        .ok_or(if mode == "psiphon-after" {
+                            "Psiphon core is not running"
+                        } else {
+                            "Aether core is not running"
+                        })?;
+                selected = json!({
+                    "type": "socks",
+                    "tag": "v-selected",
+                    "server": "127.0.0.1",
+                    "server_port": port,
+                    "version": "5",
+                });
+                selected_kind = if mode == "psiphon-after" {
+                    "psiphon".to_owned()
+                } else {
+                    "aether".to_owned()
+                };
+                extra_out.push(tor_outbound(req, root, n, "v-chain", None)?);
+                chain_inbound = true;
             }
             "tor-aether" => {
                 // Aether (WARP) first, Tor exit: Aether runs as the
@@ -1416,6 +1531,20 @@ pub fn build(
         out.push(socks);
     }
     let mut chain_server = None;
+    if psiphon_mode == "after-tor" {
+        // Tor first, Psiphon exit: Tor is the v-chain outbound the
+        // chain inbound serves to the Psiphon child (--upstream).
+        let tor_node = json!({"raw": {
+            "type": "tor",
+            "tag": n["raw"]["tag"],
+            "tor": {
+                "mode": "alone",
+                "exitCountry": n["raw"]["psiphon"]["torExitCountry"],
+                "bridges": n["raw"]["psiphon"]["torBridges"],
+            },
+        }});
+        chain_server = Some(tor_outbound(req, root, &tor_node, "v-chain", None)?);
+    }
     if psiphon_mode == "after-server" {
         let mut server = crate::aether::psiphon_server(n);
         let server_kind = server["type"].as_str().unwrap_or("").to_owned();
@@ -1467,7 +1596,7 @@ pub fn build(
     ep.extend(extra_ep);
     let mut ins =
         vec![json!({"type":"mixed","tag":"v-in","listen":"127.0.0.1","listen_port":port})];
-    if psiphon_mode == "after-server" || chain_inbound {
+    if matches!(psiphon_mode.as_str(), "after-server" | "after-tor") || chain_inbound {
         let chain = req
             .chain_port
             .filter(|p| *p != 0)
@@ -1573,7 +1702,7 @@ pub fn build(
         json!({"action":"sniff"}),
         json!({"protocol":"dns","action":"hijack-dns"}),
     ];
-    if psiphon_mode == "after-server" || chain_inbound {
+    if matches!(psiphon_mode.as_str(), "after-server" | "after-tor") || chain_inbound {
         /*
          * The child core's own dials arrive on the chain inbound
          * and must leave through the first-hop outbound, never
@@ -1591,8 +1720,15 @@ pub fn build(
     let child_process = chain_child
         || kind == "aether"
         || kind == "psiphon"
-        || (is_tor_profile(n) && tor_mode(n) == "tor-aether");
-    let tor_process = chain_tor || kind == "tor" || is_tor_profile(n);
+        || (is_tor_profile(n)
+            && matches!(
+                tor_mode(n).as_str(),
+                "tor-aether" | "aether-after" | "psiphon-after" | "tor-after-psiphon"
+            ));
+    let tor_process = chain_tor
+        || kind == "tor"
+        || is_tor_profile(n)
+        || (kind == "psiphon" && matches!(psiphon_mode.as_str(), "tor-after" | "after-tor"));
     if tun && (child_process || tor_process) {
         /*
          * Critical loop guard, before sniff/hijack-dns and every other
@@ -2092,12 +2228,24 @@ mod tests {
                 "after-server",
                 "aether-after",
                 "after-aether",
+                "tor-after",
+                "after-tor",
             ] {
                 let mut r = request();
-                r.node = json!({"raw":{"type":"psiphon","tag":"P","psiphon":{"mode":mode,"region":"DE","server":server,"aether":{"protocol":"masque"}}}});
+                // No downloaded cores/geo data needed for this test.
+                r.settings["regional"] = json!("off");
+                r.node = json!({"raw":{"type":"psiphon","tag":"P","psiphon":{"mode":mode,"region":"DE","server":server,"aether":{"protocol":"masque"},"torExitCountry":"NL","torBridges":""}}});
                 r.aether_port = Some(18231);
                 r.chain_port = Some(18232);
-                let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+                let cfg = build(
+                    &r,
+                    Path::new("no-such-resources"),
+                    12334,
+                    12335,
+                    "secret",
+                    false,
+                )
+                .unwrap();
                 let outbounds = cfg["outbounds"].as_array().unwrap();
                 let endpoints = cfg["endpoints"].as_array().unwrap();
                 let selected = outbounds
@@ -2112,6 +2260,34 @@ mod tests {
                         assert!(outbounds
                             .iter()
                             .any(|o| o["tag"] == "v-psiphon" && o["server_port"] == 18231));
+                    }
+                    "tor-after" => {
+                        // Tor exits, detouring through Psiphon socks.
+                        assert_eq!(selected["type"], "tor");
+                        assert_eq!(selected["detour"], "v-psiphon");
+                        assert_eq!(selected["torrc"]["ExitNodes"], "{NL}");
+                        assert!(outbounds
+                            .iter()
+                            .any(|o| o["tag"] == "v-psiphon" && o["server_port"] == 18231));
+                    }
+                    "after-tor" => {
+                        // Psiphon exits; Tor is the v-chain first hop
+                        // served on the chain inbound.
+                        assert_eq!(selected["type"], "socks");
+                        assert_eq!(selected["server_port"], 18231);
+                        assert!(outbounds
+                            .iter()
+                            .any(|o| o["tag"] == "v-chain" && o["type"] == "tor"));
+                        assert!(cfg["inbounds"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|i| i["tag"] == "v-chain-in" && i["listen_port"] == 18232));
+                        assert!(cfg["route"]["rules"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|rule| rule["outbound"] == "v-chain"));
                     }
                     "after-server" => {
                         assert_eq!(selected["type"], "socks");
@@ -2309,12 +2485,30 @@ mod tests {
     #[test]
     fn tor_modes_build_expected_outbounds() {
         let server = json!({"type":"trojan","tag":"T","server":"t.example.com","server_port":443,"password":"secret"});
-        for mode in ["alone", "server-after", "tor-after", "tor-aether"] {
+        for mode in [
+            "alone",
+            "server-after",
+            "tor-after",
+            "tor-aether",
+            "aether-after",
+            "psiphon-after",
+            "tor-after-psiphon",
+        ] {
             let mut r = request();
+            r.settings["regional"] = json!("off");
             r.data_dir = Some("/data".into());
             r.aether_port = Some(18241);
-            r.node = json!({"raw":{"type":"tor","tag":"Tor","tor_id":"id-1","tor":{"mode":mode,"exitCountry":"DE","bridges":"bridge.example.com:443 0123456789ABCDEF0123456789ABCDEF01234567","server":server,"aether":{"protocol":"masque"}}}});
-            let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+            r.chain_port = Some(18242);
+            r.node = json!({"raw":{"type":"tor","tag":"Tor","tor_id":"id-1","tor":{"mode":mode,"exitCountry":"DE","bridges":"bridge.example.com:443 0123456789ABCDEF0123456789ABCDEF01234567","server":server,"aether":{"protocol":"masque"},"psiphonRegion":"NL"}}});
+            let cfg = build(
+                &r,
+                Path::new("no-such-resources"),
+                12334,
+                12335,
+                "secret",
+                false,
+            )
+            .unwrap();
             let outbounds = cfg["outbounds"].as_array().unwrap();
             let tor = outbounds.iter().find(|o| o["type"] == "tor").unwrap();
             assert!(tor["executable_path"]
@@ -2343,6 +2537,33 @@ mod tests {
                     assert_eq!(selected["type"], "tor");
                     assert_eq!(selected["detour"], "v-chain");
                     assert!(outbounds.iter().any(|o| o["tag"] == "v-chain"));
+                }
+                "psiphon-after" | "aether-after" => {
+                    // Child exits via its socks; Tor is v-chain and
+                    // the chain inbound serves it to the child.
+                    assert_eq!(selected["type"], "socks");
+                    assert_eq!(selected["server_port"], 18241);
+                    assert!(selected.get("detour").is_none());
+                    assert!(outbounds
+                        .iter()
+                        .any(|o| o["tag"] == "v-chain" && o["type"] == "tor"));
+                    assert!(cfg["inbounds"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|i| i["tag"] == "v-chain-in" && i["listen_port"] == 18242));
+                    assert!(cfg["route"]["rules"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|rule| rule["outbound"] == "v-chain"));
+                }
+                "tor-after-psiphon" => {
+                    assert_eq!(selected["type"], "tor");
+                    assert_eq!(selected["detour"], "v-psiphon");
+                    assert!(outbounds
+                        .iter()
+                        .any(|o| o["tag"] == "v-psiphon" && o["server_port"] == 18241));
                 }
                 _ => {
                     assert_eq!(selected["type"], "tor");
@@ -2526,10 +2747,25 @@ mod tests {
         r.node["chain"] = json!({"mode":"after","partnerId":"g2","partnerName":"H"});
         r.chain_node = None;
         assert!(build(&r, Path::new("resources"), 12334, 12335, "secret", false).is_err());
+        // A chained partner is used as a single alone hop (its own
+        // chain set aside, never followed or overwritten).
         let mut chained = partner.clone();
         chained["chain"] = json!({"mode":"after","partnerId":"g1","partnerName":"G"});
         r.chain_node = Some(chained);
-        assert!(build(&r, Path::new("resources"), 12334, 12335, "secret", false).is_err());
+        let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+        assert_eq!(find(&cfg, "v-chain").unwrap()["type"], "trojan");
+        // Same for a Psiphon partner carrying a built-in chain mode:
+        // it contributes Psiphon alone (region kept).
+        r.node["chain"] = json!({"mode":"after","partnerId":"p1","partnerName":"P"});
+        r.chain_node = Some(
+            json!({"id":"p1","raw":{"type":"psiphon","tag":"P","psiphon":{"mode":"after-aether","region":"DE","aether":{"protocol":"masque"}}}}),
+        );
+        let info = chain_info(&r).unwrap().unwrap();
+        assert_eq!(info.partner["raw"]["psiphon"]["mode"], "alone");
+        assert_eq!(info.partner["raw"]["psiphon"]["region"], "DE");
+        let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+        assert_eq!(find(&cfg, "v-chain").unwrap()["server_port"], 18231);
+        r.node["chain"] = json!({"mode":"after","partnerId":"g2","partnerName":"H"});
         r.chain_node = Some(json!({"id":"g2","raw":{"type":"bond","tag":"B","outbounds":[]}}));
         assert!(build(&r, Path::new("resources"), 12334, 12335, "secret", false).is_err());
         r.node["chain"]["mode"] = json!("before");

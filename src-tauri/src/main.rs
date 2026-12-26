@@ -627,6 +627,10 @@ fn measure(
         )
     };
     if no_delay(&raw["type"])
+        || matches!(
+            raw["psiphon"]["mode"].as_str(),
+            Some("tor-after" | "after-tor")
+        )
         || no_delay(&raw["psiphon"]["server"]["type"])
         || no_delay(&raw["psiphon"]["vless"]["type"])
         || no_delay(&raw["tor"]["server"]["type"])

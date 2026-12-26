@@ -60,7 +60,7 @@ import {
   chainOf,
   chainError,
   chainPartnerOk,
-  isAlone,
+  partnerAloneHop,
   type ChainSettings,
   psiphonRegions,
   type PsiphonSettings,
@@ -943,9 +943,11 @@ function AetherForm({
  * dials this profile through the partner (partner first, this
  * profile is the exit), Before dials the partner through this
  * profile (this first, partner is the exit). Partners are every
- * other alone profile of any protocol (generic, endpoint,
- * Aether, Psiphon, Tor); Bond, chained profiles and profiles
- * with selector dependencies are not offered.
+ * other profile of any protocol (generic, endpoint, Aether,
+ * Psiphon, Tor), including chained ones: a chained partner is
+ * labeled and used as a single alone hop, its own chain neither
+ * used nor changed. Only Bond and profiles with selector
+ * dependencies or their own detour are not offered.
  */
 function ChainPicker({
   value,
@@ -975,7 +977,7 @@ function ChainPicker({
       <Label
         title={t("Chain")}
         desc={t(
-          "Alone connects directly. After goes through the partner first and exits here; Before exits through the partner. The partner must be alone.",
+          "Alone connects directly. After goes through the partner first and exits here; Before exits through the partner. Every profile is listed, including Psiphon and Tor; a chained partner is used as a single alone hop and its own chain is not used or changed.",
         )}
       >
         <select
@@ -1001,6 +1003,9 @@ function ChainPicker({
             {partners.map((n) => (
               <option key={n.id} value={n.id}>
                 {n.name} · {protocol(n.raw.type)}
+                {partnerAloneHop(n)
+                  ? " · " + t("alone hop (its own chain is not used)")
+                  : ""}
               </option>
             ))}
           </select>
@@ -1009,7 +1014,7 @@ function ChainPicker({
       {value.mode !== "alone" && !partners.length && (
         <p>
           {t(
-            "No partner available yet. Add another alone profile first, then chain with it.",
+            "No partner available yet. Add another profile first, then chain with it.",
           )}
         </p>
       )}
@@ -1063,8 +1068,9 @@ function PsiphonRegionSelect({
 
 /*
  * Psiphon profile form: free Psiphon alone or chained with any
- * sing-box server (every protocol, not only VLESS) or Aether WARP
- * in either direction, for networks that filter one of them. The
+ * sing-box server (every protocol, not only VLESS), Aether WARP
+ * or Tor in either direction, for networks that filter one of
+ * them. The
  * official Psiphon tunnel core runs inside the bundled Aether core;
  * region is the requested exit country.
  */
@@ -1086,6 +1092,8 @@ function PsiphonForm({
     "after-server": "Psiphon after server",
     "aether-after": "Aether after Psiphon",
     "after-aether": "Psiphon after Aether",
+    "tor-after": "Tor after Psiphon",
+    "after-tor": "Psiphon after Tor",
   };
   const hints: Record<string, string> = {
     alone: "Free Psiphon with no server or config file.",
@@ -1097,9 +1105,14 @@ function PsiphonForm({
       "Traffic goes through Psiphon first, then Aether WARP (MASQUE over HTTP/2). WireGuard cannot ride Psiphon.",
     "after-aether":
       "Traffic goes through Aether WARP first, then Psiphon, so the exit is Psiphon's.",
+    "tor-after":
+      "Traffic goes through Psiphon first, then Tor, so the exit is Tor's. Use this when Tor itself is filtered.",
+    "after-tor":
+      "Traffic goes through Tor first, then Psiphon, so the exit is Psiphon's. Use this when Psiphon itself is filtered.",
   };
   const serverMode = ["server-after", "after-server"].includes(value.mode);
   const aetherMode = ["aether-after", "after-aether"].includes(value.mode);
+  const torMode = ["tor-after", "after-tor"].includes(value.mode);
   const picked = servers.findIndex(
     (n) =>
       value.server && JSON.stringify(n.raw) === JSON.stringify(value.server),
@@ -1108,7 +1121,7 @@ function PsiphonForm({
     <>
       <p>
         {t(
-          "Free Psiphon, run by the official Psiphon tunnel core inside the bundled Aether core. Chain it with any of your servers or with Aether when one of them is filtered.",
+          "Free Psiphon, run by the official Psiphon tunnel core inside the bundled Aether core. Chain it with any of your servers, with Aether or with Tor, in either direction, when one of them is filtered.",
         )}
       </p>
       <Label title={t("Chain mode")}>
@@ -1143,6 +1156,9 @@ function PsiphonForm({
               {servers.map((n, i) => (
                 <option key={n.id + i} value={i}>
                   {n.name} · {protocol(n.raw.type)}
+                  {partnerAloneHop(n)
+                    ? " · " + t("alone hop (its own chain is not used)")
+                    : ""}
                 </option>
               ))}
             </select>
@@ -1184,15 +1200,37 @@ function PsiphonForm({
           </select>
         </Label>
       )}
+      {torMode && (
+        <>
+          <PsiphonRegionSelect
+            t={t}
+            value={value.torExitCountry}
+            set={(torExitCountry) => set({ ...value, torExitCountry })}
+          />
+          <Label
+            title={t("Tor bridges (optional)")}
+            desc={t(
+              "One bridge line per line. Plain, obfs4, snowflake, meek_lite and webtunnel bridges work through the bundled lyrebird transport.",
+            )}
+          >
+            <textarea
+              dir="ltr"
+              rows={3}
+              placeholder="203.0.113.1:443 0123456789ABCDEF0123456789ABCDEF01234567"
+              value={value.torBridges}
+              onChange={(e) => set({ ...value, torBridges: e.target.value })}
+            />
+          </Label>
+        </>
+      )}
     </>
   );
 }
 
 /*
  * Tor profile form: Tor alone, Tor before/after a chosen server,
- * or Aether (WARP) before Tor. The bundled Tor daemon is driven
- * by the core tor outbound; Aether after Tor is available
- * through the universal Chain picker below the form. obfs4, snowflake,
+ * Aether (WARP) or Psiphon, in either direction. The bundled Tor
+ * daemon is driven by the core tor outbound. obfs4, snowflake,
  * meek_lite and webtunnel bridges run through bundled lyrebird.
  */
 function TorForm({
@@ -1211,6 +1249,9 @@ function TorForm({
     "server-after": "Server after Tor",
     "tor-after": "Tor after server",
     "tor-aether": "Tor after Aether",
+    "aether-after": "Aether after Tor",
+    "psiphon-after": "Psiphon after Tor",
+    "tor-after-psiphon": "Tor after Psiphon",
   };
   const hints: Record<string, string> = {
     alone: "Free Tor with no server or config file. The first connection can take a while.",
@@ -1219,7 +1260,13 @@ function TorForm({
     "tor-after":
       "Traffic goes through your selected server first, then Tor. Use this when Tor itself is filtered.",
     "tor-aether":
-      "Traffic goes through Aether WARP first, then Tor, so the exit is Tor's. For Aether after Tor, use the universal Chain below instead.",
+      "Traffic goes through Aether WARP first, then Tor, so the exit is Tor's.",
+    "aether-after":
+      "Traffic goes through Tor first, then Aether WARP (MASQUE over HTTP/2), so the exit is WARP's. WireGuard cannot ride Tor.",
+    "psiphon-after":
+      "Traffic goes through Tor first, then Psiphon, so the exit is Psiphon's. Use this when Psiphon itself is filtered.",
+    "tor-after-psiphon":
+      "Traffic goes through Psiphon first, then Tor, so the exit is Tor's. Use this when Tor itself is filtered.",
   };
   const [bridgeType, setBridgeType] = useState("obfs4");
   const [bridgeIpv6, setBridgeIpv6] = useState(false);
@@ -1281,6 +1328,9 @@ function TorForm({
     else openUrl(url).catch((e) => setBridgeNote(String(e)));
   };
   const serverMode = ["server-after", "tor-after"].includes(value.mode);
+  const psiphonMode = ["psiphon-after", "tor-after-psiphon"].includes(
+    value.mode,
+  );
   const picked = servers.findIndex(
     (n) =>
       value.server && JSON.stringify(n.raw) === JSON.stringify(value.server),
@@ -1289,7 +1339,7 @@ function TorForm({
     <>
       <p>
         {t(
-          "Tor runs through the bundled Tor daemon. Chain it with any of your servers or with Aether when one of them is filtered.",
+          "Tor runs through the bundled Tor daemon. Chain it with any of your servers, with Aether or with Psiphon, in either direction, when one of them is filtered.",
         )}
       </p>
       <Label title={t("Chain mode")}>
@@ -1383,6 +1433,9 @@ function TorForm({
               {servers.map((n, i) => (
                 <option key={n.id + i} value={i}>
                   {n.name} · {protocol(n.raw.type)}
+                  {partnerAloneHop(n)
+                    ? " · " + t("alone hop (its own chain is not used)")
+                    : ""}
                 </option>
               ))}
             </select>
@@ -1404,7 +1457,14 @@ function TorForm({
           )}
         </>
       )}
-      {value.mode === "tor-aether" && (
+      {psiphonMode && (
+        <PsiphonRegionSelect
+          t={t}
+          value={value.psiphonRegion}
+          set={(psiphonRegion) => set({ ...value, psiphonRegion })}
+        />
+      )}
+      {["tor-aether", "aether-after"].includes(value.mode) && (
         <Label title={t("Aether protocol")}>
           <select
             dir="ltr"
@@ -1596,6 +1656,8 @@ export function Import({
           serverLink: "",
           server: null,
           aether: aetherDefaults,
+          torExitCountry: "",
+          torBridges: "",
         },
   );
   const [tor, setTor] = useState<TorSettings>(() =>
@@ -1608,6 +1670,7 @@ export function Import({
           serverLink: "",
           server: null,
           aether: aetherDefaults,
+          psiphonRegion: "",
         },
   );
   const editingAny =
@@ -2080,15 +2143,25 @@ export function Import({
                 <TorForm
                   t={t}
                   value={tor}
-                  set={setTor}
+                  set={(v) => {
+                    setTor(v);
+                    // Built-in mode and universal Chain are either/or,
+                    // visibly: picking one resets the other to Alone.
+                    if (v.mode !== "alone" && chain.mode !== "alone")
+                      setChain({ mode: "alone", partnerId: "", partnerName: "" });
+                  }}
                   servers={servers.filter(
-                    (n) => chainable(n.raw.type) && isAlone(n) && !n.raw.detour,
+                    (n) => chainable(n.raw.type) && !n.raw.detour,
                   )}
                 />
                 <ChainPicker
                   t={t}
                   value={chain}
-                  set={setChain}
+                  set={(v) => {
+                    setChain(v);
+                    if (v.mode !== "alone" && tor.mode !== "alone")
+                      setTor({ ...tor, mode: "alone" });
+                  }}
                   servers={servers}
                   selfId={editingAny?.id}
                   selfType="tor"
@@ -2099,15 +2172,23 @@ export function Import({
                 <PsiphonForm
                   t={t}
                   value={psiphon}
-                  set={setPsiphon}
+                  set={(v) => {
+                    setPsiphon(v);
+                    if (v.mode !== "alone" && chain.mode !== "alone")
+                      setChain({ mode: "alone", partnerId: "", partnerName: "" });
+                  }}
                   servers={servers.filter(
-                    (n) => chainable(n.raw.type) && isAlone(n) && !n.raw.detour,
+                    (n) => chainable(n.raw.type) && !n.raw.detour,
                   )}
                 />
                 <ChainPicker
                   t={t}
                   value={chain}
-                  set={setChain}
+                  set={(v) => {
+                    setChain(v);
+                    if (v.mode !== "alone" && psiphon.mode !== "alone")
+                      setPsiphon({ ...psiphon, mode: "alone" });
+                  }}
                   servers={servers}
                   selfId={editingAny?.id}
                   selfType="psiphon"

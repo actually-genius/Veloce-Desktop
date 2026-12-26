@@ -1,9 +1,15 @@
-# Desktop update — 0.3.23
+# Desktop update — 0.3.24
 
 Base: frank-vpl/Veloce-Desktop, main commit
 `10f57ddbcdae19b854535bdb266338128e028e30`.
 
 ## Changes
+
+- Tor ↔ Psiphon chain modes in both profile forms (Psiphon after
+  Tor, Tor after Psiphon, plus Aether after Tor in the Tor form),
+  and every profile — Psiphon and Tor included, chained ones labeled
+  as a single alone hop — in the universal Chain partner picker.
+  See [Chaining](Chaining.md).
 
 - Separate remote, bootstrap and direct DNS in the real core configuration.
 - Native FakeDNS with a real-DNS fallback for other record types, before/after

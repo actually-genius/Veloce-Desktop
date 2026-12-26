@@ -70,7 +70,7 @@ Reset to default (Routing page or Settings → General, with confirmation) reset
 setting without deleting servers, profiles or favorites (the interface language is
 kept) and also works while connected, reconnecting with the defaults. Every Manual,
 VPN, Aether, Psiphon and Tor profile also has a **Chain** select (default Alone) to
-chain it before/after any other alone profile — see [Profiles](Profiles.md). While connected, the Home server card shows the exit
+chain it before/after any other profile, Psiphon and Tor included — see [Chaining](Chaining.md). While connected, the Home server card shows the exit
 flag and city/country from ipwho.is (freeipapi.com fallback) through the tunnel/proxy:
 first try 2 seconds after connecting, up to 5 tries, otherwise only the globe icon.
 Once received it stays for that connection: switching tabs/pages, opening the

@@ -1866,6 +1866,10 @@ export function profileError(raw: Obj): string {
  *                (WARP dialed through Psiphon, MASQUE over HTTP/2;
  *                WireGuard/gool-classic cannot ride Psiphon's TCP)
  *   after-aether traffic -> Aether WARP -> Psiphon -> internet
+ *   tor-after    traffic -> Psiphon -> Tor -> internet
+ *                (Tor dialed through the Psiphon SOCKS listener)
+ *   after-tor    traffic -> Tor -> Psiphon -> internet
+ *                (Psiphon dialed through Tor via --upstream)
  */
 export interface PsiphonSettings {
   mode: string;
@@ -1879,6 +1883,9 @@ export interface PsiphonSettings {
   serverLink: string;
   server: Obj | null;
   aether: AetherSettings;
+  // Tor hop settings for the tor-after / after-tor modes.
+  torExitCountry: string;
+  torBridges: string;
 }
 /*
  * Exit countries Psiphon servers have been available in, as
@@ -1927,6 +1934,8 @@ export const psiphonModes = [
   "after-server",
   "aether-after",
   "after-aether",
+  "tor-after",
+  "after-tor",
 ];
 // Profiles saved by early builds used VLESS-specific names.
 const legacyPsiphonModes: Record<string, string> = {
@@ -1962,6 +1971,17 @@ export function psiphonError(p: PsiphonSettings): string {
     const problem = aetherError(p.aether);
     if (problem) return problem;
   }
+  if (["tor-after", "after-tor"].includes(psiphonMode(p.mode))) {
+    const country = String(p.torExitCountry || "").trim().toUpperCase();
+    if (country && !/^[A-Z]{2}$/.test(country))
+      return "Invalid Tor exit country";
+    for (const line of String(p.torBridges || "").split(/\r?\n/)) {
+      const bridge = line.trim();
+      if (!bridge) continue;
+      if (/[\u0000-\u001f]/.test(bridge) || !/\S+:\d{1,5}(\s|$)/.test(bridge))
+        return "Invalid Tor bridge line";
+    }
+  }
   return "";
 }
 /** Coerce a stored raw node into complete Psiphon settings. */
@@ -1974,6 +1994,8 @@ export function psiphonSettings(raw: Obj): PsiphonSettings {
     serverLink: String(p.serverLink || p.vlessLink || ""),
     server: server && typeof server === "object" ? server : null,
     aether: aetherSettings({ aether: p.aether || {} }),
+    torExitCountry: String(p.torExitCountry || "").toUpperCase(),
+    torBridges: String(p.torBridges || ""),
   };
 }
 export function psiphonRaw(
@@ -1995,6 +2017,10 @@ export function psiphonRaw(
       serverLink: settings.serverLink.trim(),
       server: settings.server,
       aether: settings.aether,
+      torExitCountry: String(settings.torExitCountry || "")
+        .trim()
+        .toUpperCase(),
+      torBridges: settings.torBridges || "",
     },
   };
 }
@@ -2038,9 +2064,13 @@ export function nativePsiphon(raw: string): Obj | null {
  *   server-after -> Tor -> chosen sing-box server (any protocol)
  *   tor-after    -> chosen sing-box server -> Tor
  *   tor-aether   -> Aether (WARP) -> Tor
- * Aether after Tor is the universal chain (Tor before an Aether
- * partner): the Aether child dials its gateway through Tor with
- * --upstream. Bridge lines may be
+ *   aether-after -> Tor -> Aether (WARP) (child dials through
+ *                   Tor with --upstream; MASQUE-family only)
+ *   psiphon-after     -> Tor -> Psiphon (child dials through
+ *                        Tor with --upstream)
+ *   tor-after-psiphon -> Psiphon -> Tor (Tor dialed through
+ *                        the Psiphon SOCKS listener)
+ * Bridge lines may be
  * plain, obfs4, snowflake, meek_lite or webtunnel; the pluggable
  * transports run through the bundled lyrebird binary.
  */
@@ -2051,8 +2081,18 @@ export interface TorSettings {
   serverLink: string;
   server: Obj | null;
   aether: AetherSettings;
+  // Psiphon hop exit region for the Psiphon chain modes.
+  psiphonRegion: string;
 }
-export const torModes = ["alone", "server-after", "tor-after", "tor-aether"];
+export const torModes = [
+  "alone",
+  "server-after",
+  "tor-after",
+  "tor-aether",
+  "aether-after",
+  "psiphon-after",
+  "tor-after-psiphon",
+];
 export const torMode = (mode: unknown): string =>
   torModes.includes(String(mode)) ? String(mode) : "alone";
 export function torError(t: TorSettings): string {
@@ -2065,10 +2105,21 @@ export function torError(t: TorSettings): string {
     !chainable(t.server?.type)
   )
     return "Choose the other hop for this Tor chain";
-  if (torMode(t.mode) === "tor-aether") {
+  if (["tor-aether", "aether-after"].includes(torMode(t.mode))) {
+    if (
+      torMode(t.mode) === "aether-after" &&
+      ["wg", "gool-classic"].includes(t.aether.protocol)
+    )
+      return "Aether after another hop needs MASQUE, Gool or MASQUE-in-MASQUE; WireGuard cannot ride an upstream proxy";
     const problem = aetherError(t.aether);
     if (problem) return problem;
   }
+  if (
+    ["psiphon-after", "tor-after-psiphon"].includes(torMode(t.mode)) &&
+    t.psiphonRegion &&
+    !/^[A-Z]{2}$/.test(t.psiphonRegion.trim().toUpperCase())
+  )
+    return "Invalid Psiphon region";
   for (const line of t.bridges.split(/\r?\n/)) {
     const bridge = line.trim();
     if (!bridge) continue;
@@ -2157,6 +2208,7 @@ export function torSettings(raw: Obj): TorSettings {
     serverLink: String(t.serverLink || ""),
     server: t.server && typeof t.server === "object" ? t.server : null,
     aether: aetherSettings({ aether: t.aether || {} }),
+    psiphonRegion: String(t.psiphonRegion || "").toUpperCase(),
   };
 }
 export function torRaw(name: string, settings: TorSettings, id = ""): Obj {
@@ -2175,6 +2227,9 @@ export function torRaw(name: string, settings: TorSettings, id = ""): Obj {
       serverLink: settings.serverLink.trim(),
       server: settings.server,
       aether: settings.aether,
+      psiphonRegion: String(settings.psiphonRegion || "")
+        .trim()
+        .toUpperCase(),
     },
   };
 }
@@ -2211,9 +2266,11 @@ export function nativeTor(raw: string): Obj | null {
  * ---- Universal chain (every protocol, two hops) ----
  * Any profile can chain with any other single profile: generic
  * outbounds and endpoints of every protocol, Aether, Psiphon and
- * Tor. The partner must itself be alone (no universal chain and,
- * for Psiphon/Tor, the built-in chain mode alone), which keeps
- * chains at exactly two hops and makes cycles impossible. The
+ * Tor. Every partner is listed in the picker, including Psiphon
+ * and Tor profiles that carry their own chain: such a partner is
+ * used as a single alone hop (its core alone, labeled as such in
+ * the picker), its saved chain is neither used nor changed, and
+ * the chain stays exactly two hops with no cycles. The
  * legacy embedded Psiphon/Tor chain modes keep working unchanged;
  * a profile uses either its built-in mode or the universal chain,
  * never both at once.
@@ -2254,15 +2311,40 @@ export function isAlone(node: Server): boolean {
     return torSettings(node.raw).mode === "alone";
   return true;
 }
-/** Whether a profile can be picked as a chain partner. */
+/*
+ * Whether a profile can be picked as a chain partner. A partner
+ * that carries its own chain (universal, or a Psiphon/Tor built-in
+ * mode) is still offered: it is used as a single alone hop, see
+ * alonePartner, and the picker labels it so nothing is silently
+ * overwritten or silently chained further.
+ */
 export function chainPartnerOk(node: Server): boolean {
   return (
     supported.includes(node.raw.type) &&
     node.raw.type !== "bond" &&
     !node.raw.detour &&
-    !hasDeps(node) &&
-    isAlone(node)
+    !hasDeps(node)
   );
+}
+/** True when the partner's own chain is set aside for this chain. */
+export const partnerAloneHop = (node: Server): boolean => !isAlone(node);
+/*
+ * The partner as sent to Rust: the same profile with every chain
+ * of its own removed (universal chain alone; a Psiphon/Tor
+ * built-in mode alone, keeping its region/exit country/bridges),
+ * so the partner contributes exactly one hop. The saved profile
+ * itself is never modified.
+ */
+export function alonePartner(node: Server): Server {
+  const raw = { ...node.raw };
+  if (raw.type === "psiphon" && raw.psiphon)
+    raw.psiphon = { ...raw.psiphon, mode: "alone" };
+  if (raw.type === "tor" && raw.tor) raw.tor = { ...raw.tor, mode: "alone" };
+  return {
+    ...node,
+    raw,
+    chain: { mode: "alone", partnerId: "", partnerName: "" },
+  };
 }
 const aetherProtocolOf = (node: Server): string =>
   aetherSettings(node.raw).protocol;
@@ -2286,8 +2368,6 @@ export function chainError(
     return "Bond cannot be chained: it has no detour field";
   if (!supported.includes(partner.raw.type) || partner.raw.detour || hasDeps(partner))
     return "This partner cannot be chained";
-  if (!isAlone(partner))
-    return "The chain partner must be alone: remove its own chain first";
   if (
     (self.raw.type === "psiphon" &&
       psiphonSettings(self.raw).mode !== "alone") ||
@@ -2337,7 +2417,8 @@ export function withChainNode(node: Server, all: Server[]): Obj {
   const partner = chainPartner(node, all);
   const problem = chainError(node, chain, partner);
   if (problem) throw Error(problem);
-  return { ...node, chain, chainNode: partner };
+  // A chained partner contributes its core alone (see alonePartner).
+  return { ...node, chain, chainNode: alonePartner(partner!) };
 }
 
 /*

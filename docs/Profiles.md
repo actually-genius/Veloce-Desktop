@@ -147,6 +147,14 @@ the tunnel they feed. Modes (traffic order, exit last):
 - **Tor after server** — your selected server → Tor. Use it when Tor
   itself is filtered.
 - **Tor after Aether** — Aether (WARP) → Tor, so the exit is Tor's.
+- **Aether after Tor** — Tor → Aether (WARP), so the exit is WARP's
+  (MASQUE-family Aether dialing through Tor with `--upstream`;
+  WireGuard/Gool classic cannot ride Tor).
+- **Psiphon after Tor** — Tor → Psiphon, so the exit is Psiphon's.
+  Use it when Psiphon itself is filtered. The Psiphon exit region is
+  chosen in the Tor form.
+- **Tor after Psiphon** — Psiphon → Tor, so the exit is Tor's. Use
+  it when Tor itself is filtered.
 
 An exit country can be requested (Automatic lets Tor choose), and
 bridge lines can be pasted one per line. Bridges are optional —
@@ -168,11 +176,7 @@ working as before, and snowflake/meek_lite lines (not offered by
 BridgeDB) are manual-paste only. Supported: plain bridges plus
 **obfs4, snowflake, meek_lite and webtunnel** pluggable transports,
 which run through the bundled lyrebird binary (also from the
-expert bundle, on Windows, Linux and macOS alike). Honest
-**Aether after Tor** is available through the universal Chain
-select below (Tor profile: Chain = Before partner, partner = an Aether
-profile with a MASQUE-family protocol; the Aether core dials its gateway
-through Tor with its `--upstream` support). Chaining is chosen only in the
+expert bundle, on Windows, Linux and macOS alike). Chaining is chosen only in the
 profile form (Add profile → Tor, or its pencil); connecting never asks
 about it, and the pencil edits or deletes (with confirmation) the profile.
 
@@ -247,7 +251,7 @@ Chaining is chosen **only in the Psiphon profile** (Add profile → Psiphon,
 or the pencil on its row): pressing Connect never asks about Psiphon, it
 dials the selected profile exactly as saved. In the profile you choose
 Psiphon alone, or a config (every sing-box protocol, picked from your
-servers or pasted as a link/config) or Aether, plus a direction —
+servers or pasted as a link/config), Aether or Tor, plus a direction —
 
 - **Server after Psiphon** (Psiphon → server): use when the server itself is
   filtered. Psiphon carries TCP, so UDP-based servers (WireGuard, Hysteria,
@@ -257,6 +261,12 @@ servers or pasted as a link/config) or Aether, plus a direction —
 - **Aether after Psiphon** (Psiphon → WARP, MASQUE over HTTP/2; WireGuard and
   Gool classic cannot ride Psiphon) and **Psiphon after Aether** (WARP →
   Psiphon).
+- **Tor after Psiphon** (Psiphon → Tor, exit is Tor's; use when Tor
+  itself is filtered) and **Psiphon after Tor** (Tor → Psiphon, exit
+  is Psiphon's; use when Psiphon itself is filtered). The Tor exit
+  country and bridge lines for these modes are set in the Psiphon
+  form. A Psiphon profile chained with Tor has no delay test, like
+  Tor itself.
 
 There is no connect-time chaining dialog and no ask-on-connect setting;
 to change a chain, edit the Psiphon profile from the pencil on its row.
@@ -268,10 +278,15 @@ select, default **Alone (no chain)** — manual add starts alone. **After
 partner** dials this profile through the partner (partner first, this
 profile is the exit); **Before partner** dials the partner through this
 profile (this first, the partner is the exit). The partner picker lists
-every other **alone** profile: any generic outbound or VPN endpoint
-protocol, Aether, Psiphon and Tor. The chain stores the partner id (not a
+**every** other profile: any generic outbound or VPN endpoint
+protocol, Aether, Psiphon and Tor — including profiles that carry
+their own chain. A chained partner is labeled
+**alone hop (its own chain is not used)** and contributes exactly
+one hop (its core alone, with its Psiphon region / Tor exit country
+and bridges kept); its saved chain is neither used nor changed.
+The chain stores the partner id (not a
 copy), resolved at connect time, so editing the partner updates the chain;
-if the partner is deleted or itself chained since, connecting fails with a
+if the partner is deleted, connecting fails with a
 clear message instead of silently connecting alone. The server row shows
 the chain partner. Editing the connected profile or its partner while
 online reconnects with the edit.
@@ -287,10 +302,12 @@ including Aether after Tor and Tor after Psiphon/Aether/generic.
 
 Honest limits: **Bond cannot chain** (it has no detour field); **two
 Aether or two Psiphon profiles cannot chain together** (one bundled child
-identity); the **partner must be alone**, so chains are exactly two hops
-with no cycles; a partner carrying selector/urltest dependencies or its
+identity); chains are exactly two hops
+with no cycles (a chained partner is used as a single alone hop, see
+above); a partner carrying selector/urltest dependencies or its
 own detour is not offered; and a Psiphon/Tor profile uses **either** its
-built-in chain mode **or** the universal chain, not both (the legacy
+built-in chain mode **or** the universal chain, not both — picking
+one in the form visibly resets the other to Alone (the legacy
 embedded modes keep working unchanged). Psiphon/Tor as the first hop carry
 TCP, so UDP-based exit servers (WireGuard, Hysteria, TUIC, IKEv2) may not
 work in that direction. Chained profiles are delay-tested through both
@@ -306,7 +323,7 @@ for Psiphon always use the URL test.
 | --- | --- |
 | Proxy outbounds | VLESS · VMess · Trojan · Shadowsocks · Hysteria · Hysteria2 · TUIC · AnyTLS · ShadowTLS · SOCKS · HTTP · SSH · Snell · Naive · Tailcat · Juicity · TrustTunnel · Sudoku · Mieru · ShadowQUIC · DNSTT · MasterDNS · GooseRelay · Soar · Call · Bond |
 | VPN endpoints | WireGuard · AmneziaWG · Tailscale · OpenConnect · OpenVPN · IKEv2 · SSTP · MASQUE |
-| Bundled cores | Aether (Cloudflare WARP: MASQUE · WireGuard · Gool · Gool classic · MASQUE-in-MASQUE) · Psiphon tunnel core (free Psiphon, chainable with any config or Aether in either direction) |
+| Bundled cores | Aether (Cloudflare WARP: MASQUE · WireGuard · Gool · Gool classic · MASQUE-in-MASQUE) · Psiphon tunnel core (free Psiphon, chainable with any config, Aether or Tor in either direction) |
 | Transports | Raw (TCP) · WebSocket · HTTP · HTTPUpgrade · gRPC (custom path) · QUIC · XHTTP (Xray) · mKCP · XDrive · FinalMask · Multiplex (smux/yamux/h2mux/RMUX) · Shadowsocks obfs-local |
 | Security | TLS · REALITY · uTLS fingerprinting · VLESS encryption (Xray) |
 | Xray | XHTTP, FinalMask, mKCP, Raw, XDrive, custom gRPC paths and VLESS encryption for Xray-compatible servers, through the Hiddify (x-ray, sing-box) core |
