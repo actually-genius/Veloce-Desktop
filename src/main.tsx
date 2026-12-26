@@ -89,6 +89,7 @@ import {
   OpenVPNCredentials,
 } from "./forms";
 import { preview, fixture } from "./preview";
+import { CoreLogs } from "./core-logs";
 const pages = [
   "Overview",
   "Servers",
@@ -149,6 +150,7 @@ function App() {
     [info, meta] = useState<Obj>({}),
     [pass, key] = useState(""),
     [page, show] = useState(0),
+    [logReturnPage, setLogReturnPage] = useState(0),
     [modal, dialog] = useState(""),
     [source, pick] = useState<Source>(),
     [editNode, pickNode] = useState<Server>(),
@@ -345,6 +347,16 @@ function App() {
      * nothing here re-applies while the user switches sources.
      */
     scope(id ?? (i === 1 ? selectedSourceId(d) : ""));
+    document.querySelector("main")?.scrollTo(0, 0);
+  }
+  function openCoreLogs() {
+    if (page === 6) return;
+    setLogReturnPage(page);
+    show(6);
+    document.querySelector("main")?.scrollTo(0, 0);
+  }
+  function closeCoreLogs() {
+    show(logReturnPage);
     document.querySelector("main")?.scrollTo(0, 0);
   }
   function open(
@@ -1085,7 +1097,12 @@ function App() {
       dir={rtl ? "rtl" : "ltr"}
     >
       <aside>
-        <div className="brand">
+        <div className="brand" role="button" tabIndex={0}
+          aria-label={t("Open core logs")} title={t("Double-click to open core logs")}
+          onDoubleClick={openCoreLogs}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openCoreLogs(); }
+          }}>
           <img src="./veloce.svg" alt="" />
           Veloce
         </div>
@@ -1135,8 +1152,14 @@ function App() {
       <main>
         <div className="canvas">
           <header className="top">
-            <h1>{t(pages[page])}</h1>
-            {page === 0 ? (
+            <h1>{t(page === 6 ? "Core logs" : pages[page])}</h1>
+            {page === 0 && <button className="icon mobile-log-brand" title={t("Double-click to open core logs")} aria-label={t("Open core logs")}
+              onDoubleClick={openCoreLogs} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openCoreLogs(); } }}>
+              <img src="./veloce.svg" alt="" width={28} height={28}/>
+            </button>}
+            {page === 6 ? (
+              <button className="subtle" onClick={closeCoreLogs}>{t("Back")}</button>
+            ) : page === 0 ? (
               mode
             ) : page === 1 ? (
               add
@@ -1467,6 +1490,7 @@ function App() {
               }}
             />
           )}
+          {page === 6 && <CoreLogs level={String(s.log)} t={t}/>}
           {page === 4 && (
             <>
               <section className="panel totals">

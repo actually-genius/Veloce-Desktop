@@ -1459,3 +1459,30 @@ dialog .line select {
   object-fit: cover;
   border-radius: 50%;
 }
+
+/* Hidden core-log view; the existing desktop/home animations are unchanged. */
+.brand[role="button"] { cursor: pointer; user-select: none; }
+.brand[role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
+.mobile-log-brand { display: none; }
+@media (max-width: 700px) {
+  .mobile-log-brand { display: inline-flex; }
+}
+.core-log-panel { padding: 18px; min-width: 0; }
+.core-log-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.core-log-tools span { margin-inline-end: auto; }
+.core-log-panel p { color: var(--muted); font-size: 13px; }
+.core-log-output {
+  white-space: pre-wrap; overflow-wrap: anywhere; min-height: 240px; max-height: 60vh;
+  overflow: auto; padding: 14px; border: 1px solid var(--border); border-radius: 9px;
+  font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; text-align: left;
+  user-select: text;
+}
+.manual-field { min-width: 0; }
+.header-editor { display: grid; gap: 8px; padding-block: 9px; }
+.header-editor-title { display: flex; align-items: center; justify-content: space-between; }
+.header-entry { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.4fr) auto; gap: 6px; align-items: start; }
+.header-entry input:not([type="checkbox"]), .header-entry textarea { min-width: 0; width: 100%; }
+.header-multiple { display: flex; align-items: center; gap: 6px; grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.header-multiple input { width: auto; }
+.header-editor > textarea { width: 100%; }
+.header-editor > button { justify-self: start; }

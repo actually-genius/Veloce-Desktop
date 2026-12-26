@@ -1,7 +1,7 @@
 # FAQ
 
 **Is there a downloadable release?**
-Yes — version 0.3.21 packages are published on
+Yes — version 0.3.22 packages are published on
 [GitHub Releases](https://github.com/frank-vpl/Veloce-Desktop/releases).
 
 **System Proxy or TUN?**
@@ -58,3 +58,5 @@ ShadowQUIC, DNSTT, MasterDNS, GooseRelay, Soar, Call, Bond) have manual forms to
 Same developer, same Hiddify (x-ray, sing-box) and Aether cores and protocol coverage, but a Tauri/Rust desktop app with
 System Proxy/TUN modes and per-process routing instead of Android's per-app VPN. Android:
 [frank-vpl/Veloce](https://github.com/frank-vpl/Veloce).
+
+Double-click the Veloce name or logo to open core logs (latest 400 lines in RAM, Copy/Clear; the log level applies on reconnect). Manual add/edit supports ALPN presets and custom ALPN, transport header rows and an explicit `allowInsecure` toggle, off by default.

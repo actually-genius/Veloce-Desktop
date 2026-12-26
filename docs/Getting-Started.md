@@ -71,3 +71,5 @@ first try 2 seconds after connecting, up to 5 tries, otherwise only the globe ic
 Once received it stays for that connection: switching tabs/pages, opening the
 server list, or losing/regaining window focus never reloads it; only disconnect
 or a server/profile switch (a new connection) resets it.
+
+Double-click the Veloce name or logo for core logs. In manual add/edit, ALPN presets/custom ALPN, transport header rows and the `allowInsecure` toggle (off by default) are available; Direct DNS has its own address field.

@@ -14,6 +14,7 @@ use rand::Rng;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::VecDeque,
     env,
     ffi::{c_char, CStr, CString},
     io::{Read, Write},
@@ -22,7 +23,7 @@ use std::{
     process::{self, Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -189,8 +190,74 @@ fn stop(child: &mut Child) {
  * starts. If the supervise/helper process dies first, Windows
  * closes the job handle and reaps the tree the same way.
  */
+// Keep only a small, in-memory tail. Never write sensitive core output
+// to the profile vault, a new file, or an unauthenticated endpoint.
+type LogBuffer = Arc<Mutex<VecDeque<String>>>;
+const LOG_LINES: usize = 400;
+const LOG_LINE_BYTES: usize = 2048;
+
+fn drain_logs(mut output: impl Read + Send + 'static, logs: LogBuffer) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        let mut line = Vec::with_capacity(LOG_LINE_BYTES);
+        let push = |line: &mut Vec<u8>| {
+            if !line.is_empty() {
+                let text = String::from_utf8_lossy(line)
+                    .trim_end_matches('\r')
+                    .to_string();
+                if let Ok(mut tail) = logs.lock() {
+                    if tail.len() == LOG_LINES {
+                        tail.pop_front();
+                    }
+                    tail.push_back(text);
+                }
+                line.clear();
+            }
+        };
+        loop {
+            match output.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    for &byte in &chunk[..n] {
+                        if byte == b'\n' {
+                            push(&mut line);
+                        } else if line.len() < LOG_LINE_BYTES {
+                            line.push(byte);
+                        }
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        push(&mut line);
+    })
+}
+fn log_tail(logs: &LogBuffer, clear: bool) -> Vec<String> {
+    let Ok(mut tail) = logs.lock() else {
+        return vec![];
+    };
+    if clear {
+        tail.clear();
+    }
+    tail.iter().cloned().collect()
+}
+fn previous_logs() -> &'static Mutex<Vec<String>> {
+    static LAST: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    LAST.get_or_init(|| Mutex::new(vec![]))
+}
+pub fn last_logs(clear: bool) -> Vec<String> {
+    let Ok(mut last) = previous_logs().lock() else {
+        return vec![];
+    };
+    if clear {
+        last.clear();
+    }
+    last.clone()
+}
 struct Core {
     child: CoreChild,
+    logs: LogBuffer,
     #[cfg(windows)]
     job: Option<crate::aether::Job>,
 }
@@ -266,6 +333,7 @@ fn supervise(port: &str, key: &str) -> Result<()> {
     let mut data = vec![0; size];
     stream.read_exact(&mut data).map_err(err)?;
     let payload: Value = serde_json::from_slice(&data).map_err(err)?;
+    let interactive = payload.get("probe_group").is_none() && payload[4] != true;
     let mut core = if let Some(config) = payload.get("probe_group") {
         // Only the authenticated parent sends this generated, probe-only config.
         spawn_core_config(&root()?, config)?
@@ -278,10 +346,21 @@ fn supervise(port: &str, key: &str) -> Result<()> {
         .set_read_timeout(Some(Duration::from_millis(250)))
         .map_err(err)?;
     loop {
-        if core.exited() {
+        if !interactive && core.exited() {
             break;
         }
-        match stream.read(&mut [0u8]) {
+        let mut command = [0u8];
+        match stream.read(&mut command) {
+            Ok(1) if interactive => {
+                let reply = match command[0] {
+                    b'S' => json!({"running": !core.exited()}),
+                    b'L' | b'C' => json!({"logs": log_tail(&core.logs, command[0] == b'C')}),
+                    _ => break,
+                };
+                if write_frame(&mut stream, &reply).is_err() {
+                    break;
+                }
+            }
             Err(e)
                 if matches!(
                     e.kind(),
@@ -342,20 +421,36 @@ fn spawn_core_config(root: &Path, config: &Value) -> Result<Core> {
         // of degrading to a spawn that can show a Tor window.
         return spawn_core_windows(root, config);
     }
+    let capture = config["log"]["disabled"] != true;
     let child = quiet(&mut command)
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(if capture {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stderr(if capture {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .spawn()
         .map_err(err)?;
     #[cfg(windows)]
     let job = Some(crate::aether::Job::attach(&child));
     let mut core = Core {
         child: CoreChild::Std(child),
+        logs: LogBuffer::default(),
         #[cfg(windows)]
         job,
     };
     if let CoreChild::Std(child) = &mut core.child {
+        if let Some(output) = child.stdout.take() {
+            let _ = drain_logs(output, core.logs.clone());
+        }
+        if let Some(output) = child.stderr.take() {
+            let _ = drain_logs(output, core.logs.clone());
+        }
         child
             .stdin
             .take()
@@ -418,27 +513,48 @@ fn spawn_core_windows(root: &Path, config: &Value) -> Result<Core> {
         }
         // Only the read end is inherited by the worker.
         SetHandleInformation(write_pipe, HANDLE_FLAG_INHERIT, 0);
-        let nul_name = wide("NUL".as_ref());
-        let nul = CreateFileW(
-            nul_name.as_ptr(),
-            FILE_GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            &inherit,
-            OPEN_EXISTING,
-            0,
-            std::ptr::null_mut(),
-        );
-        if nul.is_null() || nul as isize == -1 {
-            CloseHandle(read_pipe);
-            CloseHandle(write_pipe);
-            return Err("Core output could not be opened".into());
+        let capture = config["log"]["disabled"] != true;
+        let mut log_read: HANDLE = std::ptr::null_mut();
+        let log_write: HANDLE;
+        if capture {
+            let mut pipe: HANDLE = std::ptr::null_mut();
+            if CreatePipe(&mut log_read, &mut pipe, &inherit, 0) == 0 {
+                CloseHandle(read_pipe);
+                CloseHandle(write_pipe);
+                return Err("Core output pipe could not be created".into());
+            }
+            if SetHandleInformation(log_read, HANDLE_FLAG_INHERIT, 0) == 0 {
+                CloseHandle(read_pipe);
+                CloseHandle(write_pipe);
+                CloseHandle(log_read);
+                CloseHandle(pipe);
+                return Err("Core output pipe could not be protected".into());
+            }
+            log_write = pipe;
+        } else {
+            let nul_name = wide("NUL".as_ref());
+            let nul = CreateFileW(
+                nul_name.as_ptr(),
+                FILE_GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                &inherit,
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            );
+            if nul.is_null() || nul as isize == -1 {
+                CloseHandle(read_pipe);
+                CloseHandle(write_pipe);
+                return Err("Core output could not be opened".into());
+            }
+            log_write = nul;
         }
         let mut startup: STARTUPINFOW = std::mem::zeroed();
         startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
         startup.dwFlags = STARTF_USESTDHANDLES;
         startup.hStdInput = read_pipe;
-        startup.hStdOutput = nul;
-        startup.hStdError = nul;
+        startup.hStdOutput = log_write;
+        startup.hStdError = log_write;
         let mut process: PROCESS_INFORMATION = std::mem::zeroed();
         let created = CreateProcessW(
             application.as_ptr(),
@@ -453,8 +569,11 @@ fn spawn_core_windows(root: &Path, config: &Value) -> Result<Core> {
             &mut process,
         );
         CloseHandle(read_pipe);
-        CloseHandle(nul);
+        CloseHandle(log_write);
         if created == 0 {
+            if capture {
+                CloseHandle(log_read);
+            }
             CloseHandle(write_pipe);
             return Err("Core could not start".into());
         }
@@ -464,9 +583,16 @@ fn spawn_core_windows(root: &Path, config: &Value) -> Result<Core> {
         CloseHandle(process.hThread);
         let core = Core {
             child: CoreChild::Raw(Some(process.hProcess as isize)),
+            logs: LogBuffer::default(),
             job: Some(job),
         };
         use std::os::windows::io::FromRawHandle;
+        if capture {
+            let _ = drain_logs(
+                std::fs::File::from_raw_handle(log_read as _),
+                core.logs.clone(),
+            );
+        }
         let mut stdin = std::fs::File::from_raw_handle(write_pipe as _);
         // Dropping the pipe after the write gives the core its EOF,
         // exactly like dropping ChildStdin on the plain spawn path.
@@ -620,6 +746,13 @@ fn helper(port: &str, key: &str) -> Result<()> {
                 guard = None;
                 json!({"ok": true})
             }
+            Some("logs") => {
+                let lines = core
+                    .as_ref()
+                    .map(|core| log_tail(&core.logs, command["clear"] == true))
+                    .unwrap_or_default();
+                json!({"ok": true, "logs": lines})
+            }
             Some("status") => {
                 let running = match core.as_mut() {
                     Some(core) => !core.exited(),
@@ -766,6 +899,7 @@ pub struct Session {
     control: Option<TcpStream>,
     helper: Option<Child>,
     tun: bool,
+    interactive: bool,
     pub port: u16,
     api: u16,
     secret: String,
@@ -781,6 +915,13 @@ pub struct Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
+        if self.interactive {
+            if let Ok(lines) = self.logs(false) {
+                if let Ok(mut last) = previous_logs().lock() {
+                    *last = lines;
+                }
+            }
+        }
         if self.tun {
             // Stop the core but keep the elevated helper alive, so the next
             // connect or server switch needs no new admin prompt.
@@ -914,6 +1055,7 @@ impl Session {
             control: Some(control),
             helper: Some(helper),
             tun: false,
+            interactive: false,
             port,
             api,
             secret,
@@ -957,6 +1099,9 @@ impl Session {
     }
     /// Start a tunnel session (or a one-off delay probe) for a node.
     pub fn start(req: &Request, probe: bool, base: &Path, cancel: &AtomicBool) -> Result<Self> {
+        if !probe {
+            last_logs(true);
+        }
         let mut owned = req.clone();
         let req = &mut owned;
         let tun = !probe && req.settings["mode"] == "tun";
@@ -1088,6 +1233,7 @@ impl Session {
             control,
             helper,
             tun,
+            interactive: !probe,
             port,
             api,
             secret,
@@ -1132,12 +1278,39 @@ impl Session {
         }
         Err("Hiddify Core did not become ready".into())
     }
+    fn supervisor_command(&self, command: u8) -> Result<Value> {
+        let mut stream = self
+            .control
+            .as_ref()
+            .ok_or("Core is not running")?
+            .try_clone()
+            .map_err(err)?;
+        write_all_retry(&mut stream, &[command]).map_err(err)?;
+        read_frame(&mut stream)?.ok_or_else(|| "Core closed the connection".into())
+    }
+    pub fn logs(&self, clear: bool) -> Result<Vec<String>> {
+        if !self.interactive {
+            return Ok(vec![]);
+        }
+        let reply = if self.tun {
+            helper_command(&json!({"cmd":"logs","clear":clear}))?
+        } else {
+            self.supervisor_command(if clear { b'C' } else { b'L' })?
+        };
+        serde_json::from_value(reply["logs"].clone()).map_err(err)
+    }
     pub fn alive(&self) -> bool {
         if self.aether.as_ref().is_some_and(|a| !a.alive()) {
             return false;
         }
         if self.tun {
             return helper_command(&json!({"cmd": "status"}))
+                .map(|reply| reply["running"] == true)
+                .unwrap_or(false);
+        }
+        if self.interactive {
+            return self
+                .supervisor_command(b'S')
                 .map(|reply| reply["running"] == true)
                 .unwrap_or(false);
         }
@@ -1180,6 +1353,23 @@ fn parse_output(bytes: &[u8]) -> Result<Value> {
         return Err("No compatible servers".into());
     }
     Ok(parsed)
+}
+#[test]
+fn core_log_tail_is_bounded_and_clearable() {
+    let logs = LogBuffer::default();
+    let mut input = (0..LOG_LINES + 20)
+        .map(|index| format!("line {index}\r\n"))
+        .collect::<String>();
+    input.push_str(&"x".repeat(LOG_LINE_BYTES * 3));
+    drain_logs(std::io::Cursor::new(input.into_bytes()), logs.clone())
+        .join()
+        .unwrap();
+    let lines = log_tail(&logs, false);
+    assert_eq!(lines.len(), LOG_LINES);
+    assert_eq!(lines[0], "line 21");
+    assert_eq!(lines.last().unwrap().len(), LOG_LINE_BYTES);
+    assert!(log_tail(&logs, true).is_empty());
+    assert!(log_tail(&logs, false).is_empty());
 }
 #[test]
 fn cli_output() {

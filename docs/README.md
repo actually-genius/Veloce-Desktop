@@ -24,6 +24,7 @@ VPN client powered by the embedded Hiddify (x-ray, sing-box) and Aether cores. S
 | [Getting Started](Getting-Started.md) | Install, import a subscription or link, first connection, VPN vs System Proxy vs Proxy |
 | [Profiles and subscriptions](Profiles.md) | Every import format, protocol coverage, manual servers |
 | [Region Routing](Region-Routing.md) | Iran, China, Russia, Afghanistan, Indonesia, Turkey, Brazil and Other; Off / Automatic / Custom, GeoSite and GeoIP; custom routing rules; WebRTC route (proxy / direct / block) |
+| [Desktop update](Desktop-Update.md) | Core logs, manual ALPN/headers/allowInsecure and DNS separation |
 | [DNS](DNS.md) | Resolver, bootstrap DNS, FakeDNS, direct DNS and IP strategy |
 | [Per-Process Proxy](Per-Process-Proxy.md) | All / Exclude / Only modes by executable name in TUN mode |
 | [FAQ](FAQ.md) | Common problems and quick answers |

@@ -4,6 +4,27 @@ All notable changes to Veloce Desktop are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.22] - 2026-12-27
+
+### Added
+- **Core logs**: double-click the Veloce name or logo (keyboard: focus it and
+  press Enter/Space; a narrow window also shows a logo on Home) to open the
+  core log screen — the latest 400 bounded lines in RAM with Copy/Clear, read
+  through the authenticated worker channel; the configured log level applies
+  on reconnect and the previous session tail stays until the next connect.
+  Probe sessions do not collect logs.
+- **Manual add/edit**: ALPN presets with custom ALPN, transport header
+  name/value rows (repeated values and raw JSON mode) and an explicit
+  `allowInsecure` toggle mapping to the native TLS `insecure` boolean, off by
+  default. Switching JSON/Form reparses valid supported profile JSON and
+  preserves opaque/unknown options.
+- **Direct DNS address** field: remote, bootstrap and direct DNS are separate
+  in the real core configuration; proxied queries stay in the tunnel even when
+  Direct DNS is enabled, and native FakeDNS (TUN) falls back to real DNS for
+  non-A/AAAA record types. See docs/DNS.md and docs/Desktop-Update.md.
+
+---
+
 ## [0.3.21] - 2026-12-26
 
 ### Fixed

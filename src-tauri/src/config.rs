@@ -1084,7 +1084,7 @@ pub fn build(
                 json!(format!("{}ms", number(s, "fragmentDelay", 1, 5000)?))
         }
     }
-    let mut out = vec![json!({"type":"direct","tag":"v-direct"})];
+    let mut out = vec![json!({"type":"direct","tag":"v-direct","domain_resolver":"v-direct-dns"})];
     if let Some(socks) = selected
         .as_object_mut()
         .and_then(|o| o.remove("__psiphon_socks"))
@@ -1168,6 +1168,21 @@ pub fn build(
         .parse::<IpAddr>()
         .map_err(|_| "Invalid bootstrap DNS")?;
     let mut remote = dns(s["dns"].as_str().unwrap_or(""))?;
+    // The toggle affects direct destinations only, never the default DNS
+    // path. The bootstrap IP is also used to resolve the proxy endpoint.
+    let mut direct = if !probe && s["dnsDirect"] == true {
+        let address = s["directResolver"].as_str().unwrap_or("").trim();
+        if address.is_empty() {
+            dns(s["dns"].as_str().unwrap_or(""))?
+        } else if address == "local" {
+            json!({"type":"local"})
+        } else {
+            dns(address)?
+        }
+    } else {
+        json!({"type":"udp","server":bootstrap.to_string()})
+    };
+    direct["tag"] = json!("v-direct-dns");
     if let Some(list) = wg_dns {
         let servers = list
             .as_array()
@@ -1184,19 +1199,17 @@ pub fn build(
         }
         /*
          * The first Interface DNS becomes the remote resolver; it is
-         * reached through the tunnel (detour below) unless the user
-         * explicitly chose Direct DNS. Endpoint hostnames still resolve
-         * via the bootstrap resolver, so tunnel-only DNS cannot deadlock.
+         * reached exclusively through the tunnel. Endpoint hostnames still
+         * resolve via the bootstrap resolver, so tunnel-only DNS cannot deadlock.
          */
         remote = json!({"type":"udp","server":parsed[0].to_string()});
     }
     remote["tag"] = json!("v-dns");
-    if s["dnsDirect"] != true {
-        remote["detour"] = json!("v-selected")
-    }
+    remote["detour"] = json!("v-selected");
     let mut servers = vec![
         json!({"type":"udp","tag":"v-bootstrap","server":bootstrap.to_string()}),
         remote,
+        direct,
     ];
     for (key, target) in [
         ("outbounds", &mut out),
@@ -1277,6 +1290,20 @@ pub fn build(
     }
     let mut dr = vec![];
     let mut sets = vec![];
+    let fake = !probe && tun && s["fakeDns"] == true;
+    // Hiddify v6.2.1 uses legacy DNS rules with bypass_if_failed.
+    // A fake-IP resolver fails non-address queries, which then use real
+    // DNS through the selected outbound. query_type would change DNS
+    // rule mode and conflict with legacy strategy.
+    let fake_rule = |mut rule: V| {
+        rule["action"] = json!("route");
+        rule["server"] = json!("v-fake");
+        rule["disable_cache"] = json!(true);
+        // Keep OS caches short: fake mappings are intentionally in memory.
+        rule["rewrite_ttl"] = json!(30);
+        rule["bypass_if_failed"] = json!(true);
+        rule
+    };
     if !probe {
         /*
          * WebRTC route (Settings -> Network, default proxy): the
@@ -1319,9 +1346,48 @@ pub fn build(
         rules.push(by_port);
         // Custom rules next, ahead of bypass-LAN, region routing
         // and split tunneling; first enabled match wins.
-        rules.extend(custom_rules(s)?);
+        let custom = custom_rules(s)?;
+        for rule in &custom {
+            // Mirror only rules whose full conditions can be evaluated
+            // by DNS. Never broaden IP/port/network/process rules into
+            // domain-only rules (desktop OS DNS can hide process identity).
+            let Some(obj) = rule.as_object() else {
+                continue;
+            };
+            if !obj.keys().all(|k| {
+                matches!(
+                    k.as_str(),
+                    "domain_suffix" | "domain_keyword" | "outbound" | "action"
+                )
+            }) {
+                continue;
+            }
+            let mut query = rule.clone();
+            query.as_object_mut().unwrap().remove("outbound");
+            if rule["action"] == "reject" {
+                dr.push(query);
+            } else if rule["outbound"] == "v-direct" {
+                query["server"] = json!("v-direct-dns");
+                dr.push(query);
+            } else {
+                if fake {
+                    dr.push(fake_rule(query.clone()));
+                }
+                query["server"] = json!("v-dns");
+                dr.push(query);
+            }
+        }
+        rules.extend(custom);
         if s["bypassLan"] == true {
-            rules.push(json!({"ip_is_private":true,"outbound":"v-direct"}))
+            // FakeIP's IPv6 range is ULA, not an ordinary LAN address.
+            if fake {
+                rules.push(json!({"type":"logical","mode":"and","rules":[
+                    {"ip_is_private":true},
+                    {"ip_cidr":["198.18.0.0/15","fc00::/18"],"invert":true}
+                ],"outbound":"v-direct"}));
+            } else {
+                rules.push(json!({"ip_is_private":true,"outbound":"v-direct"}));
+            }
         }
         let region = s["region"].as_str().unwrap_or("other");
         if s["regional"] != "off"
@@ -1332,7 +1398,7 @@ pub fn build(
                     let tag = format!("{name}-{region}");
                     if name == "geosite" {
                         dr.push(
-                            json!({"domain_suffix":[format!(".{region}")],"server":"v-bootstrap"}),
+                            json!({"domain_suffix":[format!(".{region}")],"server":"v-direct-dns"}),
                         );
                         rules.push(
                             json!({"domain_suffix":[format!(".{region}")],"outbound":"v-direct"}),
@@ -1342,9 +1408,9 @@ pub fn build(
                         if matches!(region, "af" | "br" | "tr" | "id") {
                             continue;
                         }
-                        dr.push(json!({"rule_set":tag,"server":"v-bootstrap"}));
+                        dr.push(json!({"rule_set":tag,"server":"v-direct-dns"}));
                     } else {
-                        rules.push(json!({"action":"resolve"}))
+                        rules.push(json!({"action":"resolve","server":"v-dns"}))
                     }
                     let path = root.join("geo").join(format!("{tag}.srs"));
                     if !path.is_file() {
@@ -1370,16 +1436,22 @@ pub fn build(
                 json!({"process_name":list,"invert":s["apps"]=="only","outbound":"v-direct"}),
             );
         }
-        if s["fakeDns"] == true && tun {
+        if fake {
             servers.push(json!({"type":"fakeip","tag":"v-fake","inet4_range":"198.18.0.0/15","inet6_range":"fc00::/18"}));
-            dr.push(json!({"query_type":["A","AAAA"],"server":"v-fake"}));
+            dr.push(fake_rule(json!({})));
+            dr.push(json!({"action":"route","server":"v-dns"}));
         }
     }
+    let log_level = match s["log"].as_str() {
+        Some(level @ ("trace" | "debug" | "info" | "warn" | "error" | "fatal" | "panic")) => level,
+        Some("off") => "fatal",
+        _ => "warn",
+    };
     let mut cfg = json!({
-    "log":{"level":s["log"],"disabled":probe},
+    "log":{"level":log_level,"disabled":probe || s["log"] == "off","disable_color":true,"timestamp":true},
     "inbounds":ins,"outbounds":out,"endpoints":ep,
     "route":{"auto_detect_interface":tun,"rules":rules,"rule_set":sets,"default_domain_resolver":"v-bootstrap","final":"v-selected"},
-    "dns":{"servers":servers,"rules":dr,"final":"v-dns","strategy":s["strategy"],"disable_cache":s["noCache"]},
+    "dns":{"servers":servers,"rules":dr,"final":"v-dns","strategy":s["strategy"],"disable_cache":s["noCache"],"independent_cache":true},
     "experimental":{"clash_api":{"external_controller":format!("127.0.0.1:{api}"),"secret":secret}}
     });
     if (s["strategy"] == "ipv4_only" || s["strategy"] == "ipv6_only") && tun {
@@ -1404,6 +1476,71 @@ mod tests {
             aether_port: None,
             chain_port: None,
             data_dir: None,
+        }
+    }
+    #[test]
+    fn fake_and_direct_dns_are_independent() {
+        let mut r = request();
+        r.settings["regional"] = json!("off");
+        r.settings["dnsDirect"] = json!(true);
+        r.settings["directResolver"] = json!("tls://direct.example");
+        r.settings["customRules"] = json!([
+            {"enabled":true,"action":"direct","domainSuffixes":"direct.example"},
+            {"enabled":true,"action":"proxy","domainSuffixes":"proxied.example"},
+            {"enabled":true,"action":"block","domainSuffixes":"blocked.example"},
+            {"enabled":true,"action":"direct","domainSuffixes":"conditional.example","ports":"443"}
+        ]);
+        let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+        let servers = cfg["dns"]["servers"].as_array().unwrap();
+        assert_eq!(servers[1]["tag"], "v-dns");
+        assert_eq!(servers[1]["detour"], "v-selected");
+        assert_eq!(servers[2]["tag"], "v-direct-dns");
+        assert_eq!(servers[2]["server"], "direct.example");
+        assert!(servers[2]["detour"].is_null());
+        assert_eq!(servers[2]["domain_resolver"], "v-bootstrap");
+        assert_eq!(servers[3]["type"], "fakeip");
+        let rules = cfg["dns"]["rules"].as_array().unwrap();
+        assert_eq!(rules[0]["server"], "v-direct-dns");
+        assert_eq!(rules[1]["server"], "v-fake");
+        assert_eq!(rules[1]["bypass_if_failed"], true);
+        assert_eq!(rules[2]["server"], "v-dns");
+        assert_eq!(rules[3]["action"], "reject");
+        assert_eq!(rules[4]["server"], "v-fake");
+        assert_eq!(rules[5]["server"], "v-dns");
+        assert!(rules.iter().all(|rule| rule["query_type"].is_null()));
+        assert!(rules
+            .iter()
+            .all(|rule| rule["domain_suffix"] != json!(["conditional.example"])));
+        assert_eq!(cfg["dns"]["independent_cache"], true);
+        assert_eq!(cfg["dns"]["final"], "v-dns");
+        r.settings["dnsDirect"] = json!(false);
+        let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+        assert_eq!(cfg["dns"]["servers"][2]["server"], "1.1.1.1");
+        assert_eq!(cfg["dns"]["servers"][1]["detour"], "v-selected");
+        r.settings["mode"] = json!("proxy");
+        let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+        assert!(cfg["dns"]["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["type"] != "fakeip"));
+        let probe = build(&r, Path::new("resources"), 12334, 12335, "secret", true).unwrap();
+        assert!(probe["dns"]["rules"].as_array().unwrap().is_empty());
+        assert_eq!(probe["log"]["disabled"], true);
+    }
+    #[test]
+    fn selected_log_level_controls_core() {
+        let mut r = request();
+        for level in [
+            "trace", "debug", "info", "warn", "error", "fatal", "panic", "off",
+        ] {
+            r.settings["log"] = json!(level);
+            let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+            assert_eq!(cfg["log"]["disabled"], level == "off");
+            assert_eq!(
+                cfg["log"]["level"],
+                if level == "off" { "fatal" } else { level }
+            );
         }
     }
     #[test]

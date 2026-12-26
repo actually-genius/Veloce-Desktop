@@ -529,6 +529,32 @@ async fn exit_location(state: State<'_, Shared>) -> Result<Value> {
     })
     .await
 }
+/// Read/clear real core output over the existing authenticated worker
+/// channel. Never wait behind a long connection attempt.
+#[tauri::command]
+async fn core_logs(state: State<'_, Shared>, clear: bool) -> Result<Value> {
+    let app = state.inner().clone();
+    blocking(move || {
+        let session = app.session.try_lock();
+        match session {
+            Ok(lock) => {
+                let lines = if let Some(session) = lock.as_ref() {
+                    let lines = session.logs(clear)?;
+                    if clear {
+                        worker::last_logs(true);
+                    }
+                    lines
+                } else {
+                    worker::last_logs(clear)
+                };
+                Ok(json!(lines))
+            }
+            Err(TryLockError::WouldBlock) => Ok(Value::Null),
+            Err(e) => Err(err(e)),
+        }
+    })
+    .await
+}
 #[tauri::command]
 async fn stats(state: State<'_, Shared>) -> Result<Value> {
     let app = state.inner().clone();
@@ -877,6 +903,7 @@ fn main() {
             aether_keys,
             aether_cancel,
             stats,
+            core_logs,
             lan_start,
             lan_stop,
             lan_status,

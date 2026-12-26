@@ -73,6 +73,7 @@ export const defaults: Obj = {
   apps: "all",
   processes: "",
   dnsDirect: false,
+  directResolver: "",
   noCache: false,
   fakeDns: false,
   mux: "off",

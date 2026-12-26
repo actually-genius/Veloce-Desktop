@@ -7,7 +7,7 @@
  * the settings screen. Parsing and validation rules themselves live in
  * model.ts; this file only renders and collects them.
  */
-import { useState, useRef, useEffect, type ReactNode } from "react";
+import { useState, useRef, useEffect, useId, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -74,6 +74,7 @@ import {
   lanError,
   lanLink,
 } from "./model";
+import { alpnPresets, parseAlpn, headerNames, headerRows, headerObject, flattenManual, rebuildManual, type HeaderRow } from "./manual-fields";
 import protocolData from "./protocols.json";
 import extra from "./fields.json";
 import { languages, type T } from "./i18n";
@@ -265,6 +266,96 @@ function WireGuardForm({
   );
 }
 
+function AlpnEditor({ value, set, t }: { value: string; set: (s: string) => void; t: T }) {
+  const decoded = (() => {
+    try {
+      const protocols = JSON.parse(value || "[]");
+      return Array.isArray(protocols) ? protocols.join(",") : String(protocols);
+    } catch { return value; }
+  })();
+  const [custom, changeCustom] = useState(!alpnPresets.some((p) => p === decoded) && !!decoded);
+  const [draft, writeDraft] = useState(decoded);
+  return (
+    <div className="manual-field">
+      <Label title="ALPN">
+        <select dir="ltr" value={custom ? "custom" : decoded} onChange={(e) => {
+          const selected = e.target.value;
+          changeCustom(selected === "custom");
+          if (selected === "custom") {
+            writeDraft(decoded);
+          } else {
+            writeDraft(selected);
+            set(selected ? JSON.stringify(parseAlpn(selected)) : "");
+          }
+        }}>
+          <option value="">{t("Default")}</option>
+          {alpnPresets.map((p) => <option key={p} value={p}>{p}</option>)}
+          <option value="custom">{t("Custom")}</option>
+        </select>
+      </Label>
+      {custom && <Label title={t("Custom ALPN")}>
+        <input dir="ltr" value={draft} placeholder="h2,http/1.1" onChange={(e) => {
+          writeDraft(e.target.value);
+          const protocols = parseAlpn(e.target.value);
+          set(protocols.length ? JSON.stringify(protocols) : "");
+        }}/>
+      </Label>}
+    </div>
+  );
+}
+
+function HeaderEditor({ value, set, t }: { value: string; set: (s: string) => void; t: T }) {
+  const headerId = useId();
+  const [rows, change] = useState<HeaderRow[]>(() => {
+    try { return headerRows(value); } catch { return []; }
+  });
+  const [rawMode, raw] = useState(() => { try { headerRows(value); return false; } catch { return true; } });
+  const [draft, writeDraft] = useState(value);
+  const [invalid, error] = useState(false);
+  function commit(next: HeaderRow[]) {
+    change(next);
+    try {
+      const obj = headerObject(next);
+      set(Object.keys(obj).length ? JSON.stringify(obj) : "");
+      error(false);
+    } catch { error(true); set("__invalid_headers__"); }
+  }
+  return <div className="manual-field header-editor">
+    <div className="header-editor-title"><b>{t("Headers")}</b>
+      <button type="button" className="link" onClick={() => {
+        if (rawMode) {
+          try { const next = headerRows(draft); commit(next); raw(false); } catch { error(true); }
+        } else {
+          try { writeDraft(JSON.stringify(headerObject(rows), null, 2)); raw(true); } catch { error(true); }
+        }
+      }}>{rawMode ? t("Form") : "JSON"}</button>
+    </div>
+    {rawMode ? <textarea aria-label={t("Headers") + " JSON"} dir="ltr" rows={4} value={draft} onChange={(e) => {
+      const next = e.target.value;
+      writeDraft(next);
+      try {
+        const parsed = headerRows(next);
+        headerObject(parsed);
+        change(parsed); error(false); set(next);
+      } catch { error(true); set("__invalid_headers__"); }
+    }}/> : <>
+      {rows.map((row, i) => <div key={i} className="header-entry">
+        <input dir="ltr" aria-label={t("Header name")} list={headerId + "-" + i}
+          placeholder="Host" value={row.name} onChange={(e) => commit(rows.map((r,j) => j === i ? {...r, name:e.target.value} : r))}/>
+        <datalist id={headerId + "-" + i}>{headerNames.map((name) => <option key={name} value={name}/>)}</datalist>
+        {row.multiple ? <textarea dir="ltr" aria-label={t("Header value")} rows={2} value={row.value}
+          onChange={(e) => commit(rows.map((r,j) => j === i ? {...r, value:e.target.value} : r))}/>
+        : <input dir="ltr" aria-label={t("Header value")} placeholder={t("Header value")} value={row.value}
+          onChange={(e) => commit(rows.map((r,j) => j === i ? {...r, value:e.target.value} : r))}/>}
+        <button type="button" className="icon" title={t("Remove")} aria-label={t("Remove")} onClick={() => commit(rows.filter((_,j) => j !== i))}><Trash2 size={16}/></button>
+        <label className="header-multiple"><input type="checkbox" checked={row.multiple} onChange={(e) => commit(rows.map((r,j) => j === i ? {...r, multiple:e.target.checked} : r))}/>{t("Multiple values (one per line)")}</label>
+      </div>)}
+      <button type="button" className="subtle" onClick={() => commit([...rows, {name:"", value:"", multiple:false}])}><Plus size={16}/>{t("Add header")}</button>
+    </>}
+    {invalid && <small role="alert">{t("Enter valid, unique header names and values")}</small>}
+  </div>;
+}
+
 function Manual({
   value,
   set,
@@ -276,36 +367,31 @@ function Manual({
   t: T;
   types?: string[];
 }) {
-  const [view, change] = useState("form");
+  const [view, change] = useState(() => {
+    try {
+      const parsed = JSON.parse(value || "{}");
+      return (parsed?.type && !schema[parsed.type]) || parsed?.outbounds || parsed?.endpoints
+        ? "json" : "form";
+    } catch { return value ? "json" : "form"; }
+  });
   /*
    * Editing an existing profile (the pencil on any server row)
    * prefills every field from its raw config; unknown fields are
    * carried through untouched so an edit never silently drops
    * options the form does not render.
    */
-  const initial = (() => {
-    try {
-      const parsed = JSON.parse(value || "{}");
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? parsed
-        : {};
-    } catch {
-      return {};
-    }
-  })();
-  const [fields, edit] = useState<Record<string, string>>(() => {
-    const flat: Record<string, string> = {};
-    const walk = (obj: Obj, prefix: string) => {
-      for (const [k, v] of Object.entries(obj)) {
-        if (prefix === "" && k === "type") continue;
-        const path = prefix ? `${prefix}.${k}` : k;
-        if (v && typeof v === "object" && !Array.isArray(v)) walk(v, path);
-        else flat[path] = typeof v === "string" ? v : JSON.stringify(v);
-      }
-    };
-    walk(initial, "");
-    return flat;
+  const parse = (text: string): Obj => {
+    const parsed = JSON.parse(text || "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid JSON");
+    return parsed;
+  };
+  const flatten = (obj: Obj) => flattenManual(obj, extra);
+  const [initial, setInitial] = useState<Obj>(() => {
+    try { return parse(value); } catch { return {}; }
   });
+  const [fields, edit] = useState<Record<string, string>>(() => flatten(initial));
+  const [viewError, setViewError] = useState(false);
+  const [editorRevision, bumpEditor] = useState(0);
   const [all, more] = useState(false);
   const [type, select] = useState(
     initial.type && schema[initial.type] ? initial.type : types?.[0] || "vless",
@@ -325,56 +411,8 @@ function Manual({
       const update = (x: string) => {
         const data = { ...fields, [k]: x };
         edit(data);
-        let out: Obj = { type };
         try {
-          for (const [path, str] of Object.entries(data)) {
-            if (!str) continue;
-            const keys = path.split(".");
-            const field = keys.pop()!;
-            let o = out;
-            for (const part of keys) o = o[part] ??= {};
-            /*
-             * Resolve the field kind through the nested field
-             * definitions (transport.xmux.*, tls.utls.*,
-             * multiplex.brutal.*, finalmask.*, awg.*, ...), so a
-             * boolean or number typed into a sub-form is stored
-             * with its real JSON type, not as a string.
-             */
-            let format: string | undefined;
-            if (!keys.length) format = defs[field]?.[0];
-            else {
-              let group: any = (extra as any)[keys[0]];
-              for (const part of keys.slice(1)) {
-                if (group?.[part]?.[0] === "object")
-                  group = (extra as any)[part];
-                else group = undefined;
-              }
-              format = group?.[field]?.[0];
-            }
-            if (!format) {
-              let orig: any = initial;
-              for (const part of [...keys, field]) orig = orig?.[part];
-              format =
-                typeof orig === "number"
-                  ? "integer"
-                  : typeof orig === "boolean"
-                    ? "boolean"
-                    : Array.isArray(orig)
-                      ? "array"
-                      : orig && typeof orig === "object"
-                        ? "object"
-                        : "string";
-            }
-            o[field] =
-              format === "integer"
-                ? Number(str)
-                : format === "boolean"
-                  ? str === "true"
-                  : format === "array" || format === "object"
-                    ? JSON.parse(str)
-                    : str;
-          }
-          set(JSON.stringify(out, null, 2));
+          set(JSON.stringify(rebuildManual(initial, type, data, defs, extra), null, 2));
         } catch {
           set("");
         }
@@ -436,6 +474,14 @@ function Manual({
             {form((extra as any)[key], k + ".")}
           </details>
         );
+      if (key === "alpn" && kind === "array")
+        return <AlpnEditor key={k + editorRevision} t={t} value={v} set={update}/>;
+      if (key === "headers" && kind === "object")
+        return <HeaderEditor key={k + editorRevision} t={t} value={v} set={update}/>;
+      if (key === "insecure" && kind === "boolean")
+        return <Label key={k} title="allowInsecure" desc={t("Disables TLS certificate verification. Keep off unless you trust the server.")}>
+          <Switch value={v === "true"} set={(enabled) => update(String(enabled))}/>
+        </Label>;
       return (
         <Label key={k} title={label}>
           {opts.length || kind === "boolean" ? (
@@ -496,16 +542,31 @@ function Manual({
       <Tabs
         t={t}
         value={view}
-        set={change}
+        set={(next) => {
+          if (next === "form" && view === "json") {
+            try {
+              const parsed = parse(value);
+              if (!value.trim()) parsed.type = type;
+              if (!schema[parsed.type] || (types && !types.includes(parsed.type))) throw new Error("Unsupported form");
+              setInitial(parsed); select(parsed.type); edit(flatten(parsed));
+              setWg(wireguardFields(parsed.type === "wireguard" ? parsed : {}));
+              bumpEditor((n) => n + 1);
+            } catch { setViewError(true); return; }
+          }
+          setViewError(false); change(next);
+        }}
         values={{ form: "Form", json: "JSON" }}
       />
       {view === "json" ? (
-        <textarea
-          dir="ltr"
-          value={value}
-          onChange={(e) => set(e.target.value)}
-          rows={13}
-        />
+        <>
+          <Label title="JSON"><textarea
+            dir="ltr" aria-label="JSON"
+            value={value}
+            onChange={(e) => { set(e.target.value); setViewError(false); }}
+            rows={13}
+          /></Label>
+          {viewError && <small role="alert">{t("This JSON cannot be shown in the manual form. Edit it in JSON mode.")}</small>}
+        </>
       ) : (
         <>
           <Label title={t("Protocol")}>
@@ -514,6 +575,7 @@ function Manual({
               value={type}
               onChange={(e) => {
                 select(e.target.value);
+                setInitial({}); bumpEditor((n) => n + 1);
                 edit({});
                 setWg(wireguardFields({}));
                 set(JSON.stringify({ type: e.target.value }));
@@ -2918,8 +2980,11 @@ export function Settings({
                   {toggle(
                     "dnsDirect",
                     "Direct DNS",
-                    "Send resolver traffic outside the VPN",
+                    "Use a separate resolver for direct routes only. Proxied queries stay in the tunnel.",
                   )}
+                  {s.dnsDirect && <Label title={t("Direct DNS address")} desc={t("IP, DNS URL or local; blank uses the resolver address above.")}>
+                    <input dir="ltr" value={s.directResolver || ""} placeholder={s.dns} onChange={(e) => set("directResolver", e.target.value)}/>
+                  </Label>}
                   {toggle("noCache", "Disable DNS cache")}
                   {toggle("fakeDns", "Enable FakeDNS", "Applies in TUN mode.")}
                 </>,
@@ -3014,6 +3079,9 @@ export function Settings({
                     info: "Info",
                     debug: "Debug",
                     trace: "Trace",
+                    fatal: "Fatal",
+                    panic: "Panic",
+                    off: "Off",
                   })}
                 </>,
               )}
