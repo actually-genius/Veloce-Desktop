@@ -630,6 +630,10 @@ fn measure(
         || no_delay(&raw["psiphon"]["server"]["type"])
         || no_delay(&raw["psiphon"]["vless"]["type"])
         || no_delay(&raw["tor"]["server"]["type"])
+        || req
+            .chain_node
+            .as_ref()
+            .is_some_and(|partner| no_delay(&partner["raw"]["type"]))
     {
         return Err("Delay test is not supported for this VPN protocol".into());
     }
@@ -646,7 +650,7 @@ fn measure(
     let url_only = matches!(
         raw["type"].as_str(),
         Some("bond" | "call" | "dnstt" | "masterdns" | "gooserelay" | "soar")
-    );
+    ) || config::chain_mode(&req.node) != "alone";
     let test_kind = if aether::is_aether(&req.node) || aether::is_psiphon(&req.node) || url_only {
         "url"
     } else {

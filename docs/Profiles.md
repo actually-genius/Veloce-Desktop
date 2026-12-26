@@ -169,10 +169,12 @@ BridgeDB) are manual-paste only. Supported: plain bridges plus
 **obfs4, snowflake, meek_lite and webtunnel** pluggable transports,
 which run through the bundled lyrebird binary (also from the
 expert bundle, on Windows, Linux and macOS alike). Honest
-limitation: **Aether-after-Tor is not offered** (the Aether child
-process cannot dial its gateway through Tor in this build). Chaining is chosen only in the Tor profile
-(Add profile → Tor, or its pencil); connecting never asks about it,
-and the pencil edits or deletes (with confirmation) the profile.
+**Aether after Tor** is available through the universal Chain
+select below (Tor profile: Chain = Before partner, partner = an Aether
+profile with a MASQUE-family protocol; the Aether core dials its gateway
+through Tor with its `--upstream` support). Chaining is chosen only in the
+profile form (Add profile → Tor, or its pencil); connecting never asks
+about it, and the pencil edits or deletes (with confirmation) the profile.
 
 ## Editing servers
 
@@ -205,8 +207,8 @@ ECH; ClientHello fragmentation; a manual peer (`ip:port`, or `outer,inner` for t
 nested modes — empty scans automatically); exit location (`DE,SE` to allow only
 those countries, `!IR` to block); NAT64 for Gool (`auto`, `off`, a country list, or
 your own `/96` prefix); tunnel DNS resolvers; and WireGuard keepalive. Changes apply
-on reconnect; editing the connected profile asks you to disconnect first, like other
-profiles. Delay tests for Aether always run the URL test through the tunnel, since
+on reconnect; editing the connected profile (or its chain partner) while
+online reconnects automatically with the edit. Delay tests for Aether always run the URL test through the tunnel, since
 there is no fixed server to ping.
 
 The form also has two tools, like PattNG's Aether editor. **Scan endpoint** runs
@@ -257,7 +259,43 @@ servers or pasted as a link/config) or Aether, plus a direction —
   Psiphon).
 
 There is no connect-time chaining dialog and no ask-on-connect setting;
-to change a chain, edit the Psiphon profile from the pencil on its row. In TUN mode the `aether` and `psiphon-tunnel-core`
+to change a chain, edit the Psiphon profile from the pencil on its row.
+
+## Universal chain (all protocols)
+
+Every Manual, VPN, Aether, Psiphon and Tor profile form has a **Chain**
+select, default **Alone (no chain)** — manual add starts alone. **After
+partner** dials this profile through the partner (partner first, this
+profile is the exit); **Before partner** dials the partner through this
+profile (this first, the partner is the exit). The partner picker lists
+every other **alone** profile: any generic outbound or VPN endpoint
+protocol, Aether, Psiphon and Tor. The chain stores the partner id (not a
+copy), resolved at connect time, so editing the partner updates the chain;
+if the partner is deleted or itself chained since, connecting fails with a
+clear message instead of silently connecting alone. The server row shows
+the chain partner. Editing the connected profile or its partner while
+online reconnects with the edit.
+
+Wiring: the exit hop is always the selected outbound; the first hop is a
+detour target, except a child-core exit (Aether/Psiphon), which dials out
+through the first hop served on a loopback chain inbound (the Aether
+core's `--upstream` SOCKS5 support, TCP only — so Aether as the exit needs
+MASQUE, Gool or MASQUE-in-MASQUE forced to HTTP/2, and WireGuard/Gool
+classic are blocked in the form). Psiphon ↔ Aether runs inside the one
+bundled core (the legacy internal modes above). Tor can be either hop,
+including Aether after Tor and Tor after Psiphon/Aether/generic.
+
+Honest limits: **Bond cannot chain** (it has no detour field); **two
+Aether or two Psiphon profiles cannot chain together** (one bundled child
+identity); the **partner must be alone**, so chains are exactly two hops
+with no cycles; a partner carrying selector/urltest dependencies or its
+own detour is not offered; and a Psiphon/Tor profile uses **either** its
+built-in chain mode **or** the universal chain, not both (the legacy
+embedded modes keep working unchanged). Psiphon/Tor as the first hop carry
+TCP, so UDP-based exit servers (WireGuard, Hysteria, TUIC, IKEv2) may not
+work in that direction. Chained profiles are delay-tested through both
+hops (URL test on the per-profile probe path); a chained endpoint/Tor hop
+has no delay test, like the profile itself. In TUN mode the `aether` and `psiphon-tunnel-core`
 processes are routed direct before sniff/DNS hijack so they cannot loop into
 their own tunnel; both are killed on disconnect, switch and exit. Delay tests
 for Psiphon always use the URL test.

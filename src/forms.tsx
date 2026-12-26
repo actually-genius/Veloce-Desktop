@@ -57,6 +57,11 @@ import {
   psiphonSettings,
   nativePsiphon,
   chainable,
+  chainOf,
+  chainError,
+  chainPartnerOk,
+  isAlone,
+  type ChainSettings,
   psiphonRegions,
   type PsiphonSettings,
   torError,
@@ -931,6 +936,95 @@ function AetherForm({
   );
 }
 
+
+/*
+ * Universal chain picker, shown in the Manual, VPN, Aether,
+ * Psiphon and Tor forms. Default is Alone (no chain); After
+ * dials this profile through the partner (partner first, this
+ * profile is the exit), Before dials the partner through this
+ * profile (this first, partner is the exit). Partners are every
+ * other alone profile of any protocol (generic, endpoint,
+ * Aether, Psiphon, Tor); Bond, chained profiles and profiles
+ * with selector dependencies are not offered.
+ */
+function ChainPicker({
+  value,
+  set,
+  servers,
+  selfId,
+  selfType,
+  t,
+}: {
+  value: ChainSettings;
+  set: (v: ChainSettings) => void;
+  servers: Server[];
+  selfId?: string;
+  selfType?: string;
+  t: T;
+}) {
+  const partners = servers.filter(
+    (n) =>
+      n.id !== selfId &&
+      chainPartnerOk(n) &&
+      // One bundled child identity: no Aether+Aether/Psiphon+Psiphon.
+      !(selfType && n.raw.type === selfType && ["aether", "psiphon"].includes(selfType)),
+  );
+  const picked = partners.find((n) => n.id === value.partnerId);
+  return (
+    <>
+      <Label
+        title={t("Chain")}
+        desc={t(
+          "Alone connects directly. After goes through the partner first and exits here; Before exits through the partner. The partner must be alone.",
+        )}
+      >
+        <select
+          value={value.mode}
+          onChange={(e) => set({ ...value, mode: e.target.value })}
+        >
+          <option value="alone">{t("Alone (no chain)")}</option>
+          <option value="after">{t("After partner")}</option>
+          <option value="before">{t("Before partner")}</option>
+        </select>
+      </Label>
+      {value.mode !== "alone" && (
+        <Label title={t("Chain partner")}>
+          <select
+            value={picked ? picked.id : ""}
+            onChange={(e) => {
+              const node = partners.find((n) => n.id === e.target.value);
+              if (node)
+                set({ ...value, partnerId: node.id, partnerName: node.name });
+            }}
+          >
+            <option value="">{t("Choose a partner")}</option>
+            {partners.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.name} · {protocol(n.raw.type)}
+              </option>
+            ))}
+          </select>
+        </Label>
+      )}
+      {value.mode !== "alone" && !partners.length && (
+        <p>
+          {t(
+            "No partner available yet. Add another alone profile first, then chain with it.",
+          )}
+        </p>
+      )}
+      {value.mode !== "alone" && value.partnerId && !picked && (
+        <p className="error">
+          {t(
+            "The chain partner no longer exists. Pick another partner or set the chain to Alone.",
+          )}
+          {value.partnerName ? " · " + value.partnerName : ""}
+        </p>
+      )}
+    </>
+  );
+}
+
 /*
  * Exit-country picker for the Psiphon profile form: a select box
  * (never a text input),
@@ -1097,8 +1191,8 @@ function PsiphonForm({
 /*
  * Tor profile form: Tor alone, Tor before/after a chosen server,
  * or Aether (WARP) before Tor. The bundled Tor daemon is driven
- * by the core tor outbound; Aether-after-Tor is not offered (the
- * Aether child cannot dial through Tor). obfs4, snowflake,
+ * by the core tor outbound; Aether after Tor is available
+ * through the universal Chain picker below the form. obfs4, snowflake,
  * meek_lite and webtunnel bridges run through bundled lyrebird.
  */
 function TorForm({
@@ -1125,7 +1219,7 @@ function TorForm({
     "tor-after":
       "Traffic goes through your selected server first, then Tor. Use this when Tor itself is filtered.",
     "tor-aether":
-      "Traffic goes through Aether WARP first, then Tor, so the exit is Tor's. Aether after Tor is not offered.",
+      "Traffic goes through Aether WARP first, then Tor, so the exit is Tor's. For Aether after Tor, use the universal Chain below instead.",
   };
   const [bridgeType, setBridgeType] = useState("obfs4");
   const [bridgeIpv6, setBridgeIpv6] = useState(false);
@@ -1516,6 +1610,15 @@ export function Import({
           aether: aetherDefaults,
         },
   );
+  const editingAny =
+    editingAether || editingPsiphon || editingTor || editingNode;
+  /*
+   * Universal chain for the profile being added/edited. Manual
+   * add defaults to Alone; editing prefills the saved chain.
+   */
+  const [chain, setChain] = useState<ChainSettings>(() =>
+    chainOf(editingAny),
+  );
   const [manual, setManual] = useState(
       editingNode ? JSON.stringify(editingNode.raw, null, 2) : "",
     ),
@@ -1585,6 +1688,29 @@ export function Import({
       updated: Date.now(),
     };
   }
+  /*
+   * Attach the universal chain to the single profile being saved,
+   * validating the partner (exists, alone, supported combo)
+   * before anything is stored.
+   */
+  function attachChain(nodes: Server[]): Server[] {
+    if (chain.mode === "alone")
+      return nodes.map((n) => ({
+        ...n,
+        chain: { mode: "alone", partnerId: "", partnerName: "" },
+      }));
+    if (nodes.length !== 1)
+      throw Error(t("A chain can only be set on a single profile"));
+    const partner = servers.find((n) => n.id === chain.partnerId) || null;
+    const problem = chainError(nodes[0], chain, partner);
+    if (problem) throw Error(t(problem));
+    return [
+      {
+        ...nodes[0],
+        chain: { ...chain, partnerName: partner!.name },
+      },
+    ];
+  }
   async function submitForm() {
     fail("");
     wait(true);
@@ -1632,7 +1758,7 @@ export function Import({
           settings,
           editingTor?.raw.tor_id || crypto.randomUUID(),
         );
-        const nodes = unpack({ outbounds: [raw] }, id);
+        const nodes = attachChain(unpack({ outbounds: [raw] }, id));
         if (editingTor && source) {
           submit(
             {
@@ -1678,7 +1804,7 @@ export function Import({
           settings,
           editingPsiphon?.raw.psiphon_id || crypto.randomUUID(),
         );
-        const nodes = unpack({ outbounds: [raw] }, id);
+        const nodes = attachChain(unpack({ outbounds: [raw] }, id));
         if (editingPsiphon && source) {
           submit(
             {
@@ -1704,7 +1830,7 @@ export function Import({
           aether,
           editingAether?.raw.aether_id || crypto.randomUUID(),
         );
-        const nodes = unpack({ outbounds: [raw] }, id);
+        const nodes = attachChain(unpack({ outbounds: [raw] }, id));
         if (editingAether && source) {
           // Replace only this node inside its profile/group.
           submit(
@@ -1776,6 +1902,7 @@ export function Import({
             if (vpnPass) n.raw.password = vpnPass;
             n.raw.auth_user_pass = true;
           }
+      if (tab === "manual" || tab === "vpn") nodes = attachChain(nodes);
       if (editingNode && source) {
         /*
          * Replace only this node inside its profile, local
@@ -1904,6 +2031,12 @@ export function Import({
             value={tab}
             onChange={(e) => {
               go(e.target.value);
+              if (
+                !["manual", "vpn", "aether", "psiphon", "tor"].includes(
+                  e.target.value,
+                )
+              )
+                setChain({ mode: "alone", partnerId: "", partnerName: "" });
               fail("");
             }}
           >
@@ -1943,16 +2076,55 @@ export function Import({
                 )}
               </p>
             ) : tab === "tor" ? (
-              <TorForm t={t} value={tor} set={setTor} servers={servers} />
+              <>
+                <TorForm
+                  t={t}
+                  value={tor}
+                  set={setTor}
+                  servers={servers.filter(
+                    (n) => chainable(n.raw.type) && isAlone(n) && !n.raw.detour,
+                  )}
+                />
+                <ChainPicker
+                  t={t}
+                  value={chain}
+                  set={setChain}
+                  servers={servers}
+                  selfId={editingAny?.id}
+                  selfType="tor"
+                />
+              </>
             ) : tab === "psiphon" ? (
-              <PsiphonForm
-                t={t}
-                value={psiphon}
-                set={setPsiphon}
-                servers={servers}
-              />
+              <>
+                <PsiphonForm
+                  t={t}
+                  value={psiphon}
+                  set={setPsiphon}
+                  servers={servers.filter(
+                    (n) => chainable(n.raw.type) && isAlone(n) && !n.raw.detour,
+                  )}
+                />
+                <ChainPicker
+                  t={t}
+                  value={chain}
+                  set={setChain}
+                  servers={servers}
+                  selfId={editingAny?.id}
+                  selfType="psiphon"
+                />
+              </>
             ) : tab === "aether" ? (
-              <AetherForm t={t} value={aether} set={setAether} />
+              <>
+                <AetherForm t={t} value={aether} set={setAether} />
+                <ChainPicker
+                  t={t}
+                  value={chain}
+                  set={setChain}
+                  servers={servers}
+                  selfId={editingAny?.id}
+                  selfType="aether"
+                />
+              </>
             ) : isUrl ? (
               <>
                 <input
@@ -1975,7 +2147,16 @@ export function Import({
                 )}
               </>
             ) : tab === "manual" ? (
-              <Manual t={t} value={manual} set={setManual} />
+              <>
+                <Manual t={t} value={manual} set={setManual} />
+                <ChainPicker
+                  t={t}
+                  value={chain}
+                  set={setChain}
+                  servers={servers}
+                  selfId={editingAny?.id}
+                />
+              </>
             ) : tab === "vpn" ? (
               <>
                 <p>
@@ -1997,6 +2178,13 @@ export function Import({
                     "masque-client",
                     "tailscale",
                   ]}
+                />
+                <ChainPicker
+                  t={t}
+                  value={chain}
+                  set={setChain}
+                  servers={servers}
+                  selfId={editingAny?.id}
                 />
                 <label className="drop">
                   <FileUp />
@@ -2773,6 +2961,39 @@ export function Settings({
     preview
       ? window.open(url, "_blank", "noopener")
       : openUrl(url).catch((e) => note(String(e)));
+  /*
+   * Reset is offered on both Settings -> General and the Routing
+   * page, and works while connected too: the caller reconnects
+   * with the reset settings instead of refusing.
+   */
+  const resetGroup = group(
+    "Reset to default",
+    confirmReset ? (
+      <>
+        <p className="error">
+          {t(
+            "Reset all settings to their defaults? Servers, profiles and favorites are kept; the interface language is kept too.",
+          )}
+        </p>
+        <footer>
+          <button onClick={() => askReset(false)}>{t("Cancel")}</button>
+          <button
+            className="danger"
+            onClick={() => {
+              askReset(false);
+              resetAll();
+            }}
+          >
+            {t("Reset to default")}
+          </button>
+        </footer>
+      </>
+    ) : (
+      <button className="subtle" onClick={() => askReset(true)}>
+        {t("Reset to default")}
+      </button>
+    ),
+  );
   return (
     <div className="prefs">
       {routing ? (
@@ -2855,6 +3076,7 @@ export function Settings({
               note={note}
             />,
           )}
+          {resetGroup}
         </>
       ) : (
         <>
@@ -2932,36 +3154,7 @@ export function Settings({
                   )}
                 </>,
               )}
-              {group(
-                "Reset to default",
-                confirmReset ? (
-                  <>
-                    <p className="error">
-                      {t(
-                        "Reset all settings to their defaults? Servers, profiles and favorites are kept; the interface language is kept too.",
-                      )}
-                    </p>
-                    <footer>
-                      <button onClick={() => askReset(false)}>
-                        {t("Cancel")}
-                      </button>
-                      <button
-                        className="danger"
-                        onClick={() => {
-                          askReset(false);
-                          resetAll();
-                        }}
-                      >
-                        {t("Reset to default")}
-                      </button>
-                    </footer>
-                  </>
-                ) : (
-                  <button className="subtle" onClick={() => askReset(true)}>
-                    {t("Reset to default")}
-                  </button>
-                ),
-              )}
+              {resetGroup}
             </>
           )}
           {tab === "network" && (
@@ -3178,7 +3371,7 @@ export function Settings({
                   <Label
                     title="Tor Core 0.4.9.18"
                     desc={t(
-                      "Bundled Tor daemon (expert bundle) driven by the Hiddify (x-ray, sing-box) core, with lyrebird for obfs4/snowflake/webtunnel bridges. Aether after Tor is not offered.",
+                      "Bundled Tor daemon (expert bundle) driven by the Hiddify (x-ray, sing-box) core, with lyrebird for obfs4/snowflake/webtunnel bridges. Aether after Tor works through the universal chain.",
                     )}
                   >
                     <span>

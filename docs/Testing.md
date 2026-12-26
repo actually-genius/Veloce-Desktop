@@ -44,6 +44,18 @@ interface tests, Rust format check and Rust tests on every build, and the smoke 
   (Test all skips Tor)
 - Edit a VLESS and a WireGuard server with the pencil; check the selection,
   favorite and group survive, and the new settings connect
+- Universal chain: manual add defaults to Alone; chain generic↔generic,
+  generic↔Aether, generic↔Psiphon, generic↔Tor, Psiphon↔Tor and
+  Psiphon↔Aether in both directions and check the exit IP/flag; check
+  Bond, Aether+Aether, Psiphon+Psiphon, a chained partner and
+  WireGuard-Aether as exit are refused with a clear message; delete a
+  partner and check connecting fails clearly instead of going alone;
+  delay-test a chained profile (through both hops) and run Test all
+- While connected, change region routing, a custom rule, DNS and the
+  service mode and check each reconnects automatically once (debounced);
+  Reset from the Routing page while connected and check it reconnects
+  with defaults; edit the connected profile and its chain partner while
+  online and check the reconnect applies the edit
 - Run URL, TCP and ICMP tests, single and all; stop a batch mid-run
 - Connect in VPN (TUN, default), System Proxy and Proxy mode (custom
   proxy port); switch servers while connected; reset settings to

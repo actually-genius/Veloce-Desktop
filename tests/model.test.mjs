@@ -1309,3 +1309,83 @@ test("stopping a 47-server run prevents any further probes from starting", async
   await done;
   assert.equal(started.length, 32);
 });
+
+import {
+  chainOf,
+  chainError,
+  chainPartnerOk,
+  isAlone,
+  withChainNode,
+  isTunnelSetting,
+  aetherRaw,
+  aetherDefaults,
+  psiphonRaw as psiphonRaw2,
+} from "../src/model.ts";
+const nodeOf = (id, raw, chain) => ({
+  id,
+  name: id,
+  raw,
+  endpoint: false,
+  deps: { outbounds: [], endpoints: [], dns: [] },
+  ...(chain ? { chain } : {}),
+});
+test("universal chain: alone default, after/before resolve partner by id", () => {
+  const generic = nodeOf("g1", { type: "vless", tag: "G", server: "g.example.com", server_port: 443 });
+  const wg = nodeOf("w1", { type: "wireguard", tag: "W" });
+  const aether = nodeOf("a1", aetherRaw("A", { ...aetherDefaults }, "a1"));
+  const psiphon = nodeOf("p1", psiphonRaw2("P", { mode: "alone", region: "", serverLink: "", server: null, aether: aetherDefaults }, "p1"));
+  const tor = nodeOf("t1", torRaw("T", { mode: "alone", exitCountry: "", bridges: "", serverLink: "", server: null, aether: aetherDefaults }, "t1"));
+  // Absent chain is alone, and alone sends no partner.
+  assert.equal(chainOf(generic).mode, "alone");
+  assert.equal(withChainNode(generic, [generic]).chainNode, undefined);
+  const all = [generic, wg, aether, psiphon, tor];
+  for (const partner of [wg, aether, psiphon, tor]) {
+    assert.equal(chainPartnerOk(partner), true, partner.raw.type);
+    for (const mode of ["after", "before"]) {
+      const chained = { ...generic, chain: { mode, partnerId: partner.id, partnerName: partner.name } };
+      assert.equal(chainError(chained, chained.chain, partner), "", mode + " " + partner.raw.type);
+      assert.equal(withChainNode(chained, all).chainNode.id, partner.id);
+    }
+  }
+  // Aether/Psiphon/Tor as the profile carrying the chain.
+  for (const self of [aether, psiphon, tor]) {
+    const chained = { ...self, chain: { mode: "after", partnerId: "g1", partnerName: "G" } };
+    assert.equal(chainError(chained, chained.chain, generic), "", self.raw.type);
+  }
+});
+test("universal chain: partner must be alone, no cycles, honest limits", () => {
+  const generic = nodeOf("g1", { type: "vless", tag: "G", server: "g.example.com", server_port: 443 });
+  const chainedPartner = { ...nodeOf("g2", { type: "trojan", tag: "H", server: "h.example.com", server_port: 443 }),
+    chain: { mode: "after", partnerId: "g1", partnerName: "G" } };
+  const chain = { mode: "after", partnerId: "g2", partnerName: "H" };
+  assert.equal(isAlone(chainedPartner), false);
+  assert.equal(chainPartnerOk(chainedPartner), false);
+  assert.match(chainError(generic, chain, chainedPartner), /must be alone/);
+  // Deleted partner and self-chain fail clearly, never silently alone.
+  assert.match(chainError(generic, chain, null), /no longer exists/);
+  assert.throws(() => withChainNode({ ...generic, chain }, [generic]), /no longer exists/);
+  assert.match(chainError(generic, { mode: "after", partnerId: "g1", partnerName: "G" }, generic), /itself/);
+  // Bond, same child kind, built-in + universal, Aether WireGuard exit.
+  const bond = nodeOf("b1", { type: "bond", tag: "B", outbounds: [] });
+  assert.match(chainError(generic, { mode: "after", partnerId: "b1", partnerName: "B" }, bond), /Bond/);
+  const aether = nodeOf("a1", aetherRaw("A", { ...aetherDefaults }, "a1"));
+  const aether2 = nodeOf("a2", aetherRaw("A2", { ...aetherDefaults }, "a2"));
+  assert.match(chainError(aether, { mode: "before", partnerId: "a2", partnerName: "A2" }, aether2), /Two Aether/);
+  const wgAether = nodeOf("a3", aetherRaw("A3", { ...aetherDefaults, protocol: "wg" }, "a3"));
+  assert.match(chainError(generic, { mode: "before", partnerId: "a3", partnerName: "A3" }, wgAether), /MASQUE/);
+  assert.equal(chainError(generic, { mode: "after", partnerId: "a3", partnerName: "A3" }, wgAether), "");
+  const psiphonBusy = nodeOf("p1", psiphonRaw2("P", { mode: "after-aether", region: "", serverLink: "", server: null, aether: aetherDefaults }, "p1"));
+  assert.match(chainError(psiphonBusy, { mode: "after", partnerId: "g1", partnerName: "G" }, generic), /not both/);
+  assert.equal(chainPartnerOk(psiphonBusy), false);
+});
+test("routing settings reconnect set and reset clones customRules", () => {
+  for (const key of ["regional", "region", "customRules", "bypassLan", "apps", "processes", "dns", "mode", "webrtc", "geoIp", "geoSite"])
+    assert.equal(isTunnelSetting(key), true, key);
+  for (const key of ["lang", "theme", "accent", "motion", "test", "timeout", "warm", "share"])
+    assert.equal(isTunnelSetting(key), false, key);
+  const reset = resetSettings({ lang: "fa", customRules: [{ id: "1" }] });
+  assert.deepEqual(reset.customRules, []);
+  reset.customRules.push({ id: "2" });
+  assert.deepEqual(defaults.customRules, []);
+  assert.deepEqual(resetSettings({ lang: "fa" }).customRules, []);
+});

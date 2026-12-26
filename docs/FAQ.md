@@ -1,13 +1,13 @@
 # FAQ
 
 **Is there a downloadable release?**
-Yes — version 0.3.22 packages are published on
+Yes — version 0.3.23 packages are published on
 [GitHub Releases](https://github.com/frank-vpl/Veloce-Desktop/releases).
 
 **System Proxy or TUN?**
 System Proxy needs no administrator rights but only covers programs that honor system proxy
 settings. TUN captures traffic at the interface level, supports per-process routing, and needs
-administrator permission. Set the mode before connecting.
+administrator permission. Changing the mode (or any tunnel-affecting routing/settings value) while connected reconnects automatically.
 
 **Why does my IP still show my own country for some sites?**
 Region routing sends your region's domains/IPs direct — that is intended. Turn it Off under
@@ -58,5 +58,20 @@ ShadowQUIC, DNSTT, MasterDNS, GooseRelay, Soar, Call, Bond) have manual forms to
 Same developer, same Hiddify (x-ray, sing-box) and Aether cores and protocol coverage, but a Tauri/Rust desktop app with
 System Proxy/TUN modes and per-process routing instead of Android's per-app VPN. Android:
 [frank-vpl/Veloce](https://github.com/frank-vpl/Veloce).
+
+**Can I chain two profiles?**
+Yes — every Manual, VPN, Aether, Psiphon and Tor profile has a **Chain** select in its
+add/edit form, default **Alone (no chain)**. **After partner** goes through the partner
+first and exits here; **Before partner** exits through the partner. The partner can be
+any other alone profile (any protocol, Aether, Psiphon or Tor) and is resolved by id at
+connect time. Limits: Bond cannot chain, two Aether or two Psiphon profiles cannot chain
+together, the partner must be alone (exactly two hops), Aether as the exit needs
+MASQUE/Gool/MASQUE-in-MASQUE, and a Psiphon/Tor profile uses either its built-in chain
+mode or the universal chain, not both.
+
+**Do routing changes apply while connected?**
+Yes — tunnel-affecting routing/settings changes reconnect automatically (debounced).
+Reset to default is on the Routing page and in Settings → General, and works while
+connected, reconnecting with the defaults.
 
 Double-click the Veloce name or logo to open core logs (latest 400 lines in RAM, Copy/Clear; the log level applies on reconnect). Manual add/edit supports ALPN presets and custom ALPN, transport header rows and an explicit `allowInsecure` toggle, off by default.

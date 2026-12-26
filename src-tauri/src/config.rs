@@ -20,6 +20,14 @@ pub struct Request {
     pub node: V,
     pub settings: V,
     /*
+     * Universal chain partner, resolved by id in the frontend and
+     * sent beside the selected node (node.chain says alone/after/
+     * before). Re-validated here like everything else; absent or
+     * alone means the profile connects by itself.
+     */
+    #[serde(default, rename = "chainNode")]
+    pub chain_node: Option<V>,
+    /*
      * Set by the main process after it spawns the bundled Aether core:
      * the loopback SOCKS5 port sing-box should dial. Never sent by the
      * frontend; the elevated TUN helper only receives the finished
@@ -268,8 +276,8 @@ fn state_dir(req: &Request, kind: &str, raw: &V) -> String {
 /*
  * Validate a Tor profile and build its sing-box tor outbound.
  * Bridges go through extra_args so several lines keep their order;
- * the exit country is a torrc option. Aether-after-Tor is not
- * offered (the Aether child cannot dial through Tor), and
+ * the exit country is a torrc option. Aether after Tor is the
+ * universal chain (the child dials through Tor via --upstream), and
  * obfs4/snowflake pluggable transports are not bundled.
  */
 pub fn tor_dir(root: &Path) -> std::path::PathBuf {
@@ -820,6 +828,265 @@ fn validate_endpoint(selected: &mut V, kind: &str) -> Result<()> {
     }
     Ok(())
 }
+
+/*
+ * ---- Universal chain ----
+ * node.chain {mode, partnerId} plus the resolved partner in
+ * req.chain_node. "after" = partner -> this (this exits),
+ * "before" = this -> partner (partner exits). The exit hop is
+ * always v-selected; the first hop is v-chain. When the exit is
+ * a child core (Aether/Psiphon) it dials out through the first
+ * hop: sing-box serves v-chain on the v-chain-in inbound and the
+ * child is started after the core with --upstream pointing at
+ * it (Aether 2.5.0 supports --upstream for WARP; TCP only, so
+ * MASQUE-family protocols forced to HTTP/2). Otherwise the exit
+ * outbound/endpoint simply detours through v-chain. Psiphon <->
+ * Aether runs as the legacy single-process internal modes.
+ * Bond (no detour), two Aether and two Psiphon profiles (one
+ * child identity), a partner with its own chain/deps/detour and
+ * combining with a built-in Psiphon/Tor chain mode are rejected.
+ */
+pub struct ChainInfo {
+    pub mode: String,
+    pub partner: V,
+    pub first_kind: String,
+    pub exit_kind: String,
+    pub synthetic: Option<V>,
+}
+pub fn chain_mode(node: &V) -> String {
+    match node["chain"]["mode"].as_str().unwrap_or("alone") {
+        mode @ ("after" | "before") => mode.to_owned(),
+        _ => "alone".to_owned(),
+    }
+}
+fn node_kind(node: &V) -> String {
+    node["raw"]["type"].as_str().unwrap_or("").to_owned()
+}
+fn internal_alone(node: &V) -> bool {
+    match node_kind(node).as_str() {
+        "psiphon" => crate::aether::psiphon_mode(node) == "alone",
+        "tor" if is_tor_profile(node) => tor_mode(node) == "alone",
+        _ => true,
+    }
+}
+fn has_deps(node: &V) -> bool {
+    node["deps"].as_object().is_some_and(|deps| {
+        deps.values()
+            .any(|items| items.as_array().is_some_and(|a| !a.is_empty()))
+    })
+}
+pub fn chain_info(req: &Request) -> Result<Option<ChainInfo>> {
+    let mode = chain_mode(&req.node);
+    if mode == "alone" {
+        return Ok(None);
+    }
+    let partner = req.chain_node.clone().ok_or(
+        "The chain partner no longer exists. Pick another partner or set the chain to Alone.",
+    )?;
+    let partner_id = req.node["chain"]["partnerId"].as_str().unwrap_or("");
+    if !partner_id.is_empty() && partner["id"].as_str() != Some(partner_id) {
+        return Err(
+            "The chain partner no longer exists. Pick another partner or set the chain to Alone."
+                .into(),
+        );
+    }
+    if partner["id"] == req.node["id"] && req.node["id"].is_string() {
+        return Err("A profile cannot chain with itself".into());
+    }
+    let self_kind = node_kind(&req.node);
+    let partner_kind = node_kind(&partner);
+    for kind in [&self_kind, &partner_kind] {
+        if kind == "bond" {
+            return Err("Bond cannot be chained: it has no detour field".into());
+        }
+        if !proxy_kind(kind) && !matches!(kind.as_str(), "aether" | "psiphon") {
+            return Err("This partner cannot be chained".into());
+        }
+    }
+    if !req.node["raw"]["detour"].is_null() && req.node["raw"]["detour"] != "" {
+        return Err("This profile already has its own detour".into());
+    }
+    if !partner["raw"]["detour"].is_null() && partner["raw"]["detour"] != "" {
+        return Err("This partner cannot be chained".into());
+    }
+    if has_deps(&partner) {
+        return Err("This partner cannot be chained".into());
+    }
+    if chain_mode(&partner) != "alone" || !internal_alone(&partner) {
+        return Err("The chain partner must be alone: remove its own chain first".into());
+    }
+    if !internal_alone(&req.node) {
+        return Err("Use either the built-in chain mode or the universal chain, not both".into());
+    }
+    if self_kind == partner_kind && matches!(self_kind.as_str(), "aether" | "psiphon") {
+        return Err(if self_kind == "aether" {
+            "Two Aether profiles cannot chain together".into()
+        } else {
+            "Two Psiphon profiles cannot chain together".into()
+        });
+    }
+    let (first_kind, exit_kind) = if mode == "after" {
+        (partner_kind.clone(), self_kind.clone())
+    } else {
+        (self_kind.clone(), partner_kind.clone())
+    };
+    if exit_kind == "aether" {
+        let exit_node = if mode == "after" { &req.node } else { &partner };
+        let settings = crate::aether::Settings::parse(exit_node)?;
+        if matches!(settings.protocol.as_str(), "wg" | "gool-classic") {
+            return Err("Aether after another hop needs MASQUE, Gool or MASQUE-in-MASQUE; WireGuard cannot ride an upstream proxy".into());
+        }
+    }
+    /*
+     * Psiphon <-> Aether: one bundled core process drives both
+     * (legacy aether-after / after-aether), so synthesize that
+     * profile from the two alone profiles instead of spawning
+     * two children over one identity directory.
+     */
+    let synthetic = if matches!(
+        (self_kind.as_str(), partner_kind.as_str()),
+        ("psiphon", "aether") | ("aether", "psiphon")
+    ) {
+        let (psiphon_node, aether_node) = if self_kind == "psiphon" {
+            (&req.node, &partner)
+        } else {
+            (&partner, &req.node)
+        };
+        crate::aether::Settings::parse(aether_node)?;
+        crate::aether::PsiphonSettings::parse(psiphon_node)?;
+        Some(json!({"raw": {
+            "type": "psiphon",
+            "tag": psiphon_node["raw"]["tag"],
+            "psiphon": {
+                "mode": if first_kind == "psiphon" { "aether-after" } else { "after-aether" },
+                "region": psiphon_node["raw"]["psiphon"]["region"],
+                "serverLink": "",
+                "server": null,
+                "aether": aether_node["raw"]["aether"],
+            },
+        }}))
+    } else {
+        None
+    };
+    Ok(Some(ChainInfo {
+        mode,
+        partner,
+        first_kind,
+        exit_kind,
+        synthetic,
+    }))
+}
+/// The child-core hop of a universal chain, if any: (kind, node, is-exit).
+pub fn chain_child(req: &Request, info: &ChainInfo) -> Option<(String, V, bool)> {
+    if info.synthetic.is_some() {
+        return None;
+    }
+    let (first, exit) = if info.mode == "after" {
+        (&info.partner, &req.node)
+    } else {
+        (&req.node, &info.partner)
+    };
+    if matches!(info.exit_kind.as_str(), "aether" | "psiphon") {
+        Some((info.exit_kind.clone(), exit.clone(), true))
+    } else if matches!(info.first_kind.as_str(), "aether" | "psiphon") {
+        Some((info.first_kind.clone(), first.clone(), false))
+    } else {
+        None
+    }
+}
+/*
+ * Materialize one universal-chain hop as a sing-box outbound or
+ * endpoint. Returns the object, its kind and the WireGuard/
+ * OpenVPN DNS list when this hop is the exit (the tunnel
+ * resolver); a first hop's DNS list is stripped and dropped.
+ */
+fn chain_hop(
+    req: &Request,
+    root: &Path,
+    node: &V,
+    tag: &str,
+    detour: Option<&str>,
+    exit: bool,
+) -> Result<(V, String, Option<V>)> {
+    let kind = node_kind(node);
+    check(node)?;
+    match kind.as_str() {
+        "aether" | "psiphon" => {
+            if kind == "aether" {
+                crate::aether::Settings::parse(node)?;
+            } else {
+                crate::aether::PsiphonSettings::parse(node)?;
+            }
+            let port = req
+                .aether_port
+                .filter(|p| *p != 0)
+                .ok_or(if kind == "aether" {
+                    "Aether core is not running"
+                } else {
+                    "Psiphon core is not running"
+                })?;
+            Ok((
+                json!({
+                    "type": "socks",
+                    "tag": tag,
+                    "server": "127.0.0.1",
+                    "server_port": port,
+                    "version": "5",
+                }),
+                kind,
+                None,
+            ))
+        }
+        "tor" if is_tor_profile(node) => {
+            Ok((tor_outbound(req, root, node, tag, detour)?, kind, None))
+        }
+        _ => {
+            if !proxy_kind(&kind) {
+                return Err("This partner cannot be chained".into());
+            }
+            let mut hop = node["raw"].clone();
+            if kind == "tailscale" {
+                hop["state_directory"] = json!(state_dir(req, "tailscale", &node["raw"]));
+            }
+            if kind == "tor" {
+                // Plain imported tor outbound: bundled executable
+                // and app-managed data dir, like the selected hop.
+                hop["executable_path"] = json!(tor_executable(root).to_string_lossy());
+                hop["data_directory"] = json!(state_dir(req, "tor", &node["raw"]));
+                if let Some(obj) = hop.as_object_mut() {
+                    obj.remove("tor_id");
+                }
+            }
+            let wg_dns = if matches!(kind.as_str(), "wireguard" | "awg" | "openvpn-client") {
+                hop.as_object_mut().and_then(|o| o.remove("dns"))
+            } else {
+                None
+            };
+            if kind == "openvpn-client" {
+                openvpn_credentials(&mut hop)?;
+            }
+            validate_endpoint(&mut hop, &kind)?;
+            if kind == "openvpn-client" && hop["mode"] != "static_key" {
+                if let Some(cipher) = hop.as_object_mut().and_then(|o| o.remove("cipher")) {
+                    hop.as_object_mut()
+                        .unwrap()
+                        .entry("data_ciphers_fallback")
+                        .or_insert(cipher);
+                }
+            }
+            if let Some(port) = hop.get("server_port") {
+                if !port.as_u64().is_some_and(|v| (1..=65535).contains(&v)) {
+                    return Err("Invalid server port".into());
+                }
+            }
+            hop["tag"] = json!(tag);
+            if let Some(detour) = detour {
+                hop["detour"] = json!(detour);
+            }
+            Ok((hop, kind, if exit { wg_dns } else { None }))
+        }
+    }
+}
 /// Build the full sing-box configuration for one connection or probe.
 pub fn build(
     req: &Request,
@@ -843,12 +1110,67 @@ pub fn build(
     let mut selected_kind = kind.clone();
     let mut extra_out: Vec<V> = vec![];
     let mut extra_ep: Vec<V> = vec![];
-    let psiphon_mode = if kind == "psiphon" {
+    /*
+     * Universal chain (node.chain + resolved partner): when set,
+     * it replaces the legacy selected-kind handling below; the
+     * exit hop becomes v-selected and the first hop v-chain.
+     */
+    let chain = chain_info(req)?;
+    let mut chain_inbound = false;
+    let mut chain_wg_dns: Option<V> = None;
+    let psiphon_mode = if kind == "psiphon" && chain.is_none() {
         crate::aether::psiphon_mode(n)
     } else {
         String::new()
     };
-    if kind == "psiphon" {
+    if let Some(info) = &chain {
+        if info.synthetic.is_some() {
+            // Psiphon <-> Aether inside the one bundled core: the
+            // finished chain is served on its SOCKS listener.
+            let port = req
+                .aether_port
+                .filter(|p| *p != 0)
+                .ok_or("Psiphon core is not running")?;
+            selected = json!({
+                "type": "socks",
+                "tag": "v-selected",
+                "server": "127.0.0.1",
+                "server_port": port,
+                "version": "5",
+            });
+            selected_kind = info.exit_kind.clone();
+        } else {
+            let (first, exit) = if info.mode == "after" {
+                (&info.partner, n)
+            } else {
+                (n, &info.partner)
+            };
+            let exit_child = matches!(info.exit_kind.as_str(), "aether" | "psiphon");
+            /*
+             * Child exit: it dials through the first hop via the
+             * chain inbound (--upstream), so v-selected carries no
+             * detour. Every other exit detours through v-chain.
+             */
+            let (exit_hop, exit_kind, wg_dns) = chain_hop(
+                req,
+                root,
+                exit,
+                "v-selected",
+                if exit_child { None } else { Some("v-chain") },
+                true,
+            )?;
+            let (first_hop, first_kind, _) = chain_hop(req, root, first, "v-chain", None, false)?;
+            selected = exit_hop;
+            selected_kind = exit_kind;
+            chain_wg_dns = wg_dns;
+            chain_inbound = exit_child;
+            if endpoint_kind(&first_kind) {
+                extra_ep.push(first_hop);
+            } else {
+                extra_out.push(first_hop);
+            }
+        }
+    } else if kind == "psiphon" {
         // Validate again here; the helper must not trust the request.
         let settings = crate::aether::PsiphonSettings::parse(n)?;
         let port = req
@@ -1002,7 +1324,7 @@ pub fn build(
         return Err("Unsupported proxy type".into());
     }
     selected["tag"] = json!("v-selected");
-    if selected_kind == "tailscale" {
+    if chain.is_none() && selected_kind == "tailscale" {
         /*
          * App-managed state: an imported state_directory is never
          * honored, so a profile cannot point the core at arbitrary
@@ -1010,7 +1332,7 @@ pub fn build(
          */
         selected["state_directory"] = json!(state_dir(req, "tailscale", &n["raw"]));
     }
-    if kind == "tor" && !is_tor_profile(n) {
+    if chain.is_none() && kind == "tor" && !is_tor_profile(n) {
         /*
          * A plain imported tor outbound: same bundled executable
          * and app-managed data dir; an imported executable_path is
@@ -1029,7 +1351,9 @@ pub fn build(
      * it here as the remote resolver and strip it before the core
      * sees it.
      */
-    let wg_dns = if matches!(
+    let wg_dns = if chain.is_some() {
+        chain_wg_dns
+    } else if matches!(
         selected_kind.as_str(),
         "wireguard" | "awg" | "openvpn-client"
     ) {
@@ -1143,7 +1467,7 @@ pub fn build(
     ep.extend(extra_ep);
     let mut ins =
         vec![json!({"type":"mixed","tag":"v-in","listen":"127.0.0.1","listen_port":port})];
-    if psiphon_mode == "after-server" {
+    if psiphon_mode == "after-server" || chain_inbound {
         let chain = req
             .chain_port
             .filter(|p| *p != 0)
@@ -1249,17 +1573,26 @@ pub fn build(
         json!({"action":"sniff"}),
         json!({"protocol":"dns","action":"hijack-dns"}),
     ];
-    if psiphon_mode == "after-server" {
+    if psiphon_mode == "after-server" || chain_inbound {
         /*
-         * Psiphon's own dials arrive on the chain inbound and must
-         * leave through the embedded server outbound, never back
-         * through Psiphon itself.
+         * The child core's own dials arrive on the chain inbound
+         * and must leave through the first-hop outbound, never
+         * back through the child itself.
          */
         rules.insert(0, json!({"inbound":["v-chain-in"],"outbound":"v-chain"}));
     }
-    let child_process =
-        kind == "aether" || kind == "psiphon" || (is_tor_profile(n) && tor_mode(n) == "tor-aether");
-    let tor_process = kind == "tor" || is_tor_profile(n);
+    let chain_child = chain.as_ref().is_some_and(|info| {
+        matches!(info.first_kind.as_str(), "aether" | "psiphon")
+            || matches!(info.exit_kind.as_str(), "aether" | "psiphon")
+    });
+    let chain_tor = chain
+        .as_ref()
+        .is_some_and(|info| info.first_kind == "tor" || info.exit_kind == "tor");
+    let child_process = chain_child
+        || kind == "aether"
+        || kind == "psiphon"
+        || (is_tor_profile(n) && tor_mode(n) == "tor-aether");
+    let tor_process = chain_tor || kind == "tor" || is_tor_profile(n);
     if tun && (child_process || tor_process) {
         /*
          * Critical loop guard, before sniff/hijack-dns and every other
@@ -1458,7 +1791,7 @@ pub fn build(
         // Keep the Aether process rule first so its gateway traffic
         // is never rejected by the IP-version guard either.
         let at = usize::from(tun && (child_process || tor_process))
-            + usize::from(psiphon_mode == "after-server");
+            + usize::from(psiphon_mode == "after-server" || chain_inbound);
         cfg["route"]["rules"].as_array_mut().unwrap().insert(
             at,
             json!({"ip_version":if s["strategy"]=="ipv4_only" {6}else{4},"action":"reject"}),
@@ -1476,6 +1809,7 @@ mod tests {
             aether_port: None,
             chain_port: None,
             data_dir: None,
+            chain_node: None,
         }
     }
     #[test]
@@ -2082,5 +2416,128 @@ mod tests {
             .unwrap()
             .iter()
             .all(|rule| rule.get("ip_cidr").is_none()));
+    }
+    #[test]
+    fn universal_chain_builds_two_hops_and_validates() {
+        let generic = json!({"id":"g1","raw":{"type":"vless","tag":"G","server":"g.example.com","server_port":443,"uuid":"u"}});
+        let partner = json!({"id":"g2","raw":{"type":"trojan","tag":"H","server":"h.example.com","server_port":443,"password":"secret"}});
+        let find = |cfg: &V, tag: &str| {
+            cfg["outbounds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .chain(cfg["endpoints"].as_array().unwrap().iter())
+                .find(|o| o["tag"] == tag)
+                .cloned()
+        };
+        // after: partner -> this, this exits as v-selected.
+        let mut r = request();
+        r.node = generic.clone();
+        r.node["chain"] = json!({"mode":"after","partnerId":"g2","partnerName":"H"});
+        r.chain_node = Some(partner.clone());
+        let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+        assert_eq!(find(&cfg, "v-selected").unwrap()["type"], "vless");
+        assert_eq!(find(&cfg, "v-selected").unwrap()["detour"], "v-chain");
+        assert_eq!(find(&cfg, "v-chain").unwrap()["type"], "trojan");
+        assert_eq!(cfg["route"]["final"], "v-selected");
+        // before: this -> partner, partner exits as v-selected.
+        r.node["chain"]["mode"] = json!("before");
+        let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+        assert_eq!(find(&cfg, "v-selected").unwrap()["type"], "trojan");
+        assert_eq!(find(&cfg, "v-selected").unwrap()["detour"], "v-chain");
+        assert_eq!(find(&cfg, "v-chain").unwrap()["type"], "vless");
+        // Generic after Psiphon: exit detours through the child socks.
+        let psiphon = json!({"id":"p1","raw":{"type":"psiphon","tag":"P","psiphon":{"mode":"alone","region":"DE"}}});
+        r.node["chain"] = json!({"mode":"after","partnerId":"p1","partnerName":"P"});
+        r.chain_node = Some(psiphon.clone());
+        r.aether_port = Some(18231);
+        r.chain_port = Some(18232);
+        let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+        assert_eq!(find(&cfg, "v-selected").unwrap()["detour"], "v-chain");
+        assert_eq!(find(&cfg, "v-chain").unwrap()["server_port"], 18231);
+        // Generic before Psiphon: Psiphon exits, dialing through
+        // the chain inbound that serves the generic first hop.
+        r.node["chain"]["mode"] = json!("before");
+        let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+        assert_eq!(find(&cfg, "v-selected").unwrap()["type"], "socks");
+        assert_eq!(find(&cfg, "v-chain").unwrap()["type"], "vless");
+        assert!(cfg["inbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["tag"] == "v-chain-in"));
+        assert!(cfg["route"]["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|rule| rule["outbound"] == "v-chain"));
+        // Aether exit after generic (upstream) and Tor exit after
+        // generic (detour), plus generic after Tor.
+        let aether =
+            json!({"id":"a1","raw":{"type":"aether","tag":"A","aether":{"protocol":"masque"}}});
+        r.node["chain"] = json!({"mode":"before","partnerId":"a1","partnerName":"A"});
+        r.chain_node = Some(aether.clone());
+        let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+        assert_eq!(find(&cfg, "v-selected").unwrap()["type"], "socks");
+        assert_eq!(find(&cfg, "v-chain").unwrap()["type"], "vless");
+        let tor = json!({"id":"t1","raw":{"type":"tor","tag":"T","tor":{"mode":"alone","exitCountry":"","bridges":""}}});
+        r.chain_node = Some(tor.clone());
+        r.node["chain"]["partnerId"] = json!("t1");
+        // A non-directory root skips the bundled-Tor presence
+        // check, so this passes without downloaded cores.
+        r.settings["regional"] = json!("off");
+        let cfg = build(
+            &r,
+            Path::new("no-such-resources"),
+            12334,
+            12335,
+            "secret",
+            false,
+        )
+        .unwrap();
+        assert_eq!(find(&cfg, "v-selected").unwrap()["type"], "tor");
+        assert_eq!(find(&cfg, "v-selected").unwrap()["detour"], "v-chain");
+        r.node["chain"]["mode"] = json!("after");
+        let cfg = build(
+            &r,
+            Path::new("no-such-resources"),
+            12334,
+            12335,
+            "secret",
+            false,
+        )
+        .unwrap();
+        assert_eq!(find(&cfg, "v-selected").unwrap()["type"], "vless");
+        assert_eq!(find(&cfg, "v-chain").unwrap()["type"], "tor");
+        // Psiphon <-> Aether synthesizes the legacy internal mode.
+        r.node = psiphon.clone();
+        r.node["chain"] = json!({"mode":"before","partnerId":"a1","partnerName":"A"});
+        r.chain_node = Some(aether.clone());
+        let info = chain_info(&r).unwrap().unwrap();
+        assert_eq!(
+            info.synthetic.unwrap()["raw"]["psiphon"]["mode"],
+            "aether-after"
+        );
+        let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
+        assert_eq!(find(&cfg, "v-selected").unwrap()["server_port"], 18231);
+        // Validation: missing partner, chained partner, Bond,
+        // Aether WireGuard exit, built-in + universal together.
+        r.node = generic.clone();
+        r.node["chain"] = json!({"mode":"after","partnerId":"g2","partnerName":"H"});
+        r.chain_node = None;
+        assert!(build(&r, Path::new("resources"), 12334, 12335, "secret", false).is_err());
+        let mut chained = partner.clone();
+        chained["chain"] = json!({"mode":"after","partnerId":"g1","partnerName":"G"});
+        r.chain_node = Some(chained);
+        assert!(build(&r, Path::new("resources"), 12334, 12335, "secret", false).is_err());
+        r.chain_node = Some(json!({"id":"g2","raw":{"type":"bond","tag":"B","outbounds":[]}}));
+        assert!(build(&r, Path::new("resources"), 12334, 12335, "secret", false).is_err());
+        r.node["chain"]["mode"] = json!("before");
+        r.chain_node =
+            Some(json!({"id":"g2","raw":{"type":"aether","tag":"A","aether":{"protocol":"wg"}}}));
+        assert!(build(&r, Path::new("resources"), 12334, 12335, "secret", false).is_err());
+        r.node = json!({"id":"p1","raw":{"type":"psiphon","tag":"P","psiphon":{"mode":"after-aether","aether":{"protocol":"masque"}}},"chain":{"mode":"after","partnerId":"g1","partnerName":"G"}});
+        r.chain_node = Some(generic.clone());
+        assert!(build(&r, Path::new("resources"), 12334, 12335, "secret", false).is_err());
     }
 }

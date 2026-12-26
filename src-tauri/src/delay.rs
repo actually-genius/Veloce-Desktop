@@ -81,6 +81,12 @@ fn socket() -> Result<TcpListener> {
 }
 
 fn ordinary(node: &Value) -> bool {
+    // A universally chained profile needs its partner hop too, so
+    // it never joins the shared probe core; it uses the legacy
+    // per-profile probe (Session::start) like Aether/Psiphon.
+    if config::chain_mode(node) != "alone" {
+        return false;
+    }
     let raw = &node["raw"];
     matches!(
         raw["type"].as_str(),
@@ -203,6 +209,7 @@ fn build_group(
             aether_port: None,
             chain_port: None,
             data_dir: None,
+            chain_node: None,
         };
         let Ok(single) = config::build(&req, &root, port, api, &secret, true) else {
             continue;
@@ -419,6 +426,7 @@ mod tests {
             aether_port: None,
             chain_port: None,
             data_dir: None,
+            chain_node: None,
         };
         let lease = manager.lease(11, &req).unwrap();
         assert!(!lease.cancel.load(Ordering::SeqCst));

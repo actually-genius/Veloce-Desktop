@@ -72,6 +72,10 @@ import {
   openvpnCredentialTarget,
   runSlidingWindow,
   withOpenVPNCredentials,
+  chainOf,
+  chainPartner,
+  withChainNode,
+  isTunnelSetting,
   bytes,
   clock,
   type Store,
@@ -118,11 +122,18 @@ const noDelayTest = [
   "tailscale",
   "tor",
 ];
-const delayTestable = (n: Server) =>
-  !noDelayTest.includes(n.raw.type) &&
-  !noDelayTest.includes(n.raw.psiphon?.server?.type) &&
-  !noDelayTest.includes(n.raw.psiphon?.vless?.type) &&
-  !noDelayTest.includes(n.raw.tor?.server?.type);
+const delayTestable = (n: Server, all: Server[] = []) => {
+  const partner = chainPartner(n, all);
+  return (
+    !noDelayTest.includes(n.raw.type) &&
+    !noDelayTest.includes(n.raw.psiphon?.server?.type) &&
+    !noDelayTest.includes(n.raw.psiphon?.vless?.type) &&
+    !noDelayTest.includes(n.raw.tor?.server?.type) &&
+    // A chained profile is tested through both hops; an endpoint
+    // or Tor partner has no delay test, like the profile itself.
+    !(chainOf(n).mode !== "alone" && (!partner || noDelayTest.includes(partner.raw.type)))
+  );
+};
 const blank = (): Store => ({
   sources: [],
   settings: {
@@ -225,8 +236,13 @@ function App() {
       extra: Set<Promise<void>>;
     } | undefined>(undefined),
     checking = useRef(false),
+    reconnectTimer = useRef(0),
+    onlineRef = useRef(false),
+    busyRef = useRef(false),
     action = useRef<() => void>(() => {}),
     started = useRef(false);
+  onlineRef.current = online;
+  busyRef.current = busy;
   // No browser context menu in the app; keep it in text fields so
   // paste still works there.
   useEffect(() => {
@@ -327,12 +343,30 @@ function App() {
         })
         .catch(fail);
   }
+  /*
+   * Routing/settings changes that affect the running tunnel
+   * apply by reconnecting automatically (debounced, so typing
+   * or flipping several switches reconnects once) through the
+   * same switching path as choosing another server, instead of
+   * silently waiting for a manual reconnect.
+   */
+  function scheduleReconnect(delay = 900) {
+    window.clearTimeout(reconnectTimer.current);
+    reconnectTimer.current = window.setTimeout(() => {
+      if (!onlineRef.current) return;
+      if (busyRef.current) return scheduleReconnect(700);
+      const store = previous.current;
+      const node = store.sources
+        .flatMap((x) => x.nodes)
+        .find((n) => n.id === store.selected);
+      if (!node) return;
+      record(t("Reconnecting to apply settings…"));
+      void toggle(node, store, true);
+    }, delay);
+  }
   function settings(k: string, v: any) {
-    if (k === "mode" && online) {
-      note(t("Please disconnect first"));
-      return;
-    }
     save({ ...d, settings: { ...s, [k]: v } });
+    if (online && isTunnelSetting(k)) scheduleReconnect();
   }
   function go(i: number, id?: string) {
     show(i);
@@ -380,11 +414,21 @@ function App() {
       d.sources
         .filter((source) => !group || source.id === group)
         .flatMap((source) => source.nodes)
-        .filter(delayTestable)
+        .filter((n) => delayTestable(n, list))
         .sort((a, b) => a.id.localeCompare(b.id)),
     [d.sources, group],
   );
-  const warmKey = useMemo(() => JSON.stringify([warmNodes, s]), [warmNodes, s]);
+  const warmKey = useMemo(
+    () =>
+      JSON.stringify([
+        warmNodes,
+        // Chain partners of the warmed nodes: editing a partner
+        // must re-prepare, even if it is in another group.
+        warmNodes.map((n) => chainPartner(n, list)),
+        s,
+      ]),
+    [warmNodes, list, s],
+  );
 
   function retirePrepared() {
     const old = prepared.current;
@@ -407,7 +451,13 @@ function App() {
         ? Promise.resolve()
         : invoke<void>("prepare_probes", {
             batchId: batch.id,
-            nodes,
+            nodes: nodes.map((n) => {
+              try {
+                return withChainNode(n, list);
+              } catch {
+                return n;
+              }
+            }),
             settings,
           });
       batch.pending = pending;
@@ -456,7 +506,7 @@ function App() {
         value = [28, 36, 49, 61, 103, 114, 129, 169][list.indexOf(n)] || 76;
       } else
         value = await invoke<number>("probe", {
-          request: { node: n, settings },
+          request: { node: withChainNode(n, list), settings },
           batchId,
         });
     } catch {}
@@ -465,7 +515,7 @@ function App() {
 
   async function test(nodes: Server[]) {
     const queue = [
-      ...new Map(nodes.filter(delayTestable).map((n) => [n.id, n])).values(),
+      ...new Map(nodes.filter((n) => delayTestable(n, list)).map((n) => [n.id, n])).values(),
     ];
     if (!queue.length) return;
     const existing = activeTest.current;
@@ -583,8 +633,35 @@ function App() {
      * before anything dials; confirming saves them with the profile
      * and resumes this same connect.
      */
-    if (!down && n && openvpnCredentialTarget(n.raw)) {
-      pendCred({ target: n, node: n, store, switching });
+    if (!down && n) {
+      /*
+       * A broken universal chain (partner deleted or itself
+       * chained since) fails clearly here instead of silently
+       * connecting alone.
+       */
+      try {
+        withChainNode(n, store.sources.flatMap((x) => x.nodes));
+      } catch (e) {
+        note(t(String(e).replace(/^Error:\s*/, "")));
+        return;
+      }
+    }
+    const credTarget =
+      !down && n
+        ? openvpnCredentialTarget(n.raw)
+          ? n
+          : (() => {
+              const partner = chainPartner(
+                n,
+                store.sources.flatMap((x) => x.nodes),
+              );
+              return partner && openvpnCredentialTarget(partner.raw)
+                ? partner
+                : undefined;
+            })()
+        : undefined;
+    if (credTarget && n) {
+      pendCred({ target: credTarget, node: n, store, switching });
       dialog("ovpn-credentials");
       return;
     }
@@ -610,7 +687,10 @@ function App() {
       else if (down) await invoke("disconnect");
       else
         await invoke("connect", {
-          request: { node: n, settings: store.settings },
+          request: {
+            node: withChainNode(n!, store.sources.flatMap((x) => x.nodes)),
+            settings: store.settings,
+          },
         });
       if (switching) save({ ...previous.current, selected: n!.id });
       if (down) clearExitLocation();
@@ -880,7 +960,7 @@ function App() {
     )
       return;
     const node = list.find((n) => n.id === d.selected);
-    if (!node || !delayTestable(node)) return;
+    if (!node || !delayTestable(node, list)) return;
     homePingKey.current = exitKey;
     const timer = window.setTimeout(() => void test([node]), 600);
     return () => window.clearTimeout(timer);
@@ -1005,8 +1085,13 @@ function App() {
         </button>
         <small className="type" dir="ltr">
           {protocol(n.raw.type)}
+          {chainOf(n).mode !== "alone" &&
+            " · " +
+              t("Chain") +
+              ": " +
+              (chainPartner(n, list)?.name || chainOf(n).partnerName)}
         </small>
-        {delayTestable(n) ? (
+        {delayTestable(n, list) ? (
           <button
             className={
               "latency " +
@@ -1265,7 +1350,7 @@ function App() {
                 <div
                   className={
                     "metrics" +
-                    (online && current && delayTestable(current)
+                    (online && current && delayTestable(current, list)
                       ? " withLatency"
                       : "")
                   }
@@ -1282,7 +1367,7 @@ function App() {
                     history={data.tx}
                     total={data.up}
                   />
-                  {online && current && delayTestable(current) && (
+                  {online && current && delayTestable(current, list) && (
                     <Metric
                       i={2}
                       name={t("Latency")}
@@ -1372,7 +1457,7 @@ function App() {
                 </button>
                 <button
                   className="subtle"
-                  disabled={busy || (!testing && !visible.some(delayTestable))}
+                  disabled={busy || (!testing && !visible.some((n) => delayTestable(n, list)))}
                   onClick={() => (testing ? cancel() : test(visible))}
                 >
                   <Activity size={17} />
@@ -1483,10 +1568,12 @@ function App() {
               note={note}
               online={online}
               resetAll={() => {
-                if (online) return note(t("Please disconnect first"));
                 save({ ...d, settings: resetSettings(s) });
                 note(t("Settings reset to default"));
                 record(t("Settings reset to default"));
+                // Reset while connected reconnects with the
+                // defaults instead of being refused.
+                if (online) scheduleReconnect(300);
               }}
             />
           )}
@@ -1562,11 +1649,7 @@ function App() {
           source={source}
           node={editNode}
           locals={d.sources.filter((x) => x.local)}
-          servers={d.sources.flatMap((x) =>
-            x.nodes.filter(
-              (n) => !["aether", "psiphon", "tor"].includes(n.raw.type),
-            ),
-          )}
+          servers={list}
           target={target}
           link={link}
           preset={preset}
@@ -1589,7 +1672,17 @@ function App() {
                   const deleting = single
                     ? src.nodes.filter((n) => n.id === editNode.id)
                     : src.nodes;
-                  if (online && deleting.some((n) => n.id === base.selected))
+                  const selectedNode = base.sources
+                    .flatMap((x) => x.nodes)
+                    .find((n) => n.id === base.selected);
+                  if (
+                    online &&
+                    deleting.some(
+                      (n) =>
+                        n.id === base.selected ||
+                        n.id === chainOf(selectedNode).partnerId,
+                    )
+                  )
                     return note(t("Please disconnect first"));
                   const sources = single
                     ? base.sources.map((x) =>
@@ -1628,11 +1721,29 @@ function App() {
               source?.nodes.some((n) => n.id === d.selected)
             )
               throw Error(t("Please disconnect first"));
-            save(replaceSource(previous.current, x));
+            const next = replaceSource(previous.current, x);
+            save(next);
             dialog("");
             go(1, x.id);
             note(t("Saved"));
             record(t("Profile added") + " · " + x.name);
+            /*
+             * Editing the connected profile (or its chain
+             * partner) while online reconnects with the edited
+             * config instead of silently keeping the old one.
+             */
+            if (online) {
+              const selectedNode = next.sources
+                .flatMap((y) => y.nodes)
+                .find((n) => n.id === next.selected);
+              const partnerId = chainOf(selectedNode).partnerId;
+              if (
+                x.nodes.some(
+                  (n) => n.id === next.selected || n.id === partnerId,
+                )
+              )
+                scheduleReconnect(300);
+            }
           }}
         />
       )}

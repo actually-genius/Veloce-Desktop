@@ -457,18 +457,45 @@ fn prepare(cmd: &mut Command) {
 
 pub const CANCELLED: &str = "Connection cancelled";
 
-/// Start Aether (scan, register if needed) and wait for its SOCKS5 port.
+/*
+ * Start Aether (scan, register if needed) and wait for its SOCKS5
+ * port. `upstream` is the universal-chain first hop: Aether
+ * 2.5.0 dials its WARP gateway out through an existing SOCKS5
+ * proxy (--upstream, upstream proxy chaining since core v1.7),
+ * which carries TCP only, so the protocol must be MASQUE-family
+ * and MASQUE is forced to HTTP/2, exactly like Psiphon ->
+ * Aether. `socks_port` pins the listener when sing-box already
+ * points at it (child started after the core).
+ */
 pub fn start(
     root: &Path,
     base: &Path,
     node: &Value,
     probe: bool,
     cancel: &AtomicBool,
+    upstream: Option<u16>,
+    socks_port: Option<u16>,
 ) -> Result<Aether> {
-    let settings = Settings::parse(node)?;
+    let mut settings = Settings::parse(node)?;
+    if upstream.is_some() {
+        if matches!(settings.protocol.as_str(), "wg" | "gool-classic") {
+            return Err(
+                "Aether after another hop needs MASQUE, Gool or MASQUE-in-MASQUE; WireGuard cannot ride an upstream proxy"
+                    .into(),
+            );
+        }
+        settings.transport = "h2".into();
+    }
     let (dir, probe_dir) = state_dir(base, probe)?;
-    let port = free_port()?;
-    let args = settings.args(port, &dir.join("aether.toml"));
+    let port = match socks_port {
+        Some(port) => port,
+        None => free_port()?,
+    };
+    let mut args = settings.args(port, &dir.join("aether.toml"));
+    if let Some(upstream) = upstream {
+        args.push("--upstream".into());
+        args.push(format!("socks5://127.0.0.1:{upstream}"));
+    }
     spawn_and_wait(root, &dir, probe_dir, args, port, cancel, "Aether")
 }
 
@@ -698,7 +725,13 @@ pub fn start_psiphon(
                 "--config".into(),
                 config.to_string_lossy().into_owned(),
             ];
-            if settings.mode == "after-server" {
+            /*
+             * --upstream dials Psiphon through the first hop: the
+             * legacy after-server embedded server, or a universal
+             * chain partner served on the chain inbound (mode
+             * alone with an upstream port set).
+             */
+            if settings.mode == "after-server" || upstream.is_some() {
                 let upstream = upstream.ok_or("Psiphon chain inbound is not running")?;
                 args.push("--upstream".into());
                 args.push(format!("socks5://127.0.0.1:{upstream}"));
@@ -761,7 +794,7 @@ pub fn scan(root: &Path, base: &Path, node: &Value, cancel: &AtomicBool) -> Resu
     let settings = Settings::parse(node)?;
     let mut scanned = node.clone();
     scanned["raw"]["aether"]["peer"] = Value::String(String::new());
-    let aether = start(root, base, &scanned, false, cancel)?;
+    let aether = start(root, base, &scanned, false, cancel, None, None)?;
     let lines = aether.lines();
     drop(aether);
     scanned_endpoint(&settings.protocol, &lines)

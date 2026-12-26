@@ -4,6 +4,45 @@ All notable changes to Veloce Desktop are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.23] - 2026-12-27
+
+### Added
+- **Universal chain for all protocols**: every Manual, VPN, Aether, Psiphon
+  and Tor profile has a Chain select, default **Alone (no chain)**. **After
+  partner** goes through the partner first and exits here; **Before partner**
+  exits through the partner. The partner picker lists every other alone
+  profile (any generic/endpoint protocol, Aether, Psiphon, Tor), the partner
+  is resolved by id at connect time (editing it updates the chain), and the
+  server row shows the chain partner. Aether as the exit dials through the
+  first hop with the core's `--upstream` support (MASQUE/Gool/
+  MASQUE-in-MASQUE forced to HTTP/2; WireGuard/Gool classic are blocked with
+  a clear message), Psiphon ↔ Aether runs inside the one bundled core, and
+  Tor can sit on either side, including Aether after Tor. Honest limits:
+  Bond cannot chain (no detour field), two Aether or two Psiphon profiles
+  cannot chain together, the partner must be alone (exactly two hops, no
+  cycles), a partner with selector dependencies or its own detour is not
+  offered, and a Psiphon/Tor profile uses either its built-in chain mode or
+  the universal chain, not both. The legacy embedded Psiphon/Tor chain modes
+  keep working unchanged. Chained profiles are delay-tested through both
+  hops on the per-profile probe path; bulk testing is unchanged.
+
+### Fixed
+- **Routing/settings update while connected**: tunnel-affecting routing and
+  settings changes (region routing, custom rules, split tunneling, DNS,
+  service mode, WebRTC route, mux/fragment, ports, …) now reconnect
+  automatically (debounced) through the switching path instead of silently
+  applying only on the next manual reconnect. Appearance and delay-test
+  settings still apply live without a reconnect.
+- **Reset while connected**: Reset to default is now also on the Routing
+  page and is allowed while connected, reconnecting with the defaults
+  instead of refusing; reset no longer shares the mutable `customRules`
+  default by reference.
+- Editing the connected profile (or its chain partner) while online now
+  reconnects with the edited config; deleting the connected profile's chain
+  partner while online asks to disconnect first.
+
+---
+
 ## [0.3.22] - 2026-12-27
 
 ### Added

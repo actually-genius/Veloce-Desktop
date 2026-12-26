@@ -10,12 +10,28 @@
  * the Rust side re-validates everything before it reaches a core.
  */
 export type Obj = Record<string, any>;
+/*
+ * Universal two-hop chain, stored on the Server (never inside raw,
+ * so share links and core configs stay clean): absent or "alone"
+ * is the default direct connection, "after" dials this profile
+ * through the partner (partner -> this, this is the exit) and
+ * "before" dials the partner through this profile (this ->
+ * partner, the partner is the exit). The partner is resolved by
+ * id at connect time, so editing the partner updates the chain;
+ * partnerName is only a display fallback if it is deleted.
+ */
+export interface ChainSettings {
+  mode: string; // alone | after | before
+  partnerId: string;
+  partnerName: string;
+}
 export interface Server {
   id: string;
   name: string;
   raw: Obj;
   endpoint: boolean;
   deps: Obj;
+  chain?: ChainSettings;
 }
 export interface Source {
   id: string;
@@ -2022,8 +2038,9 @@ export function nativePsiphon(raw: string): Obj | null {
  *   server-after -> Tor -> chosen sing-box server (any protocol)
  *   tor-after    -> chosen sing-box server -> Tor
  *   tor-aether   -> Aether (WARP) -> Tor
- * Aether-after-Tor is not offered: the Aether child process cannot
- * dial its gateway through Tor in this build. Bridge lines may be
+ * Aether after Tor is the universal chain (Tor before an Aether
+ * partner): the Aether child dials its gateway through Tor with
+ * --upstream. Bridge lines may be
  * plain, obfs4, snowflake, meek_lite or webtunnel; the pluggable
  * transports run through the bundled lyrebird binary.
  */
@@ -2187,6 +2204,140 @@ export function nativeTor(raw: string): Obj | null {
   )
     return null;
   return { outbounds: entries };
+}
+
+
+/*
+ * ---- Universal chain (every protocol, two hops) ----
+ * Any profile can chain with any other single profile: generic
+ * outbounds and endpoints of every protocol, Aether, Psiphon and
+ * Tor. The partner must itself be alone (no universal chain and,
+ * for Psiphon/Tor, the built-in chain mode alone), which keeps
+ * chains at exactly two hops and makes cycles impossible. The
+ * legacy embedded Psiphon/Tor chain modes keep working unchanged;
+ * a profile uses either its built-in mode or the universal chain,
+ * never both at once.
+ *
+ * Honest limits, enforced here and again in Rust: Bond has no
+ * detour field, so it cannot chain in either direction; two
+ * Aether or two Psiphon profiles cannot chain together (one
+ * bundled child core with one identity); Aether as the exit hop
+ * dials out through the first hop with the core's --upstream
+ * SOCKS5 support, which carries TCP only, so its protocol must
+ * be MASQUE, Gool or MASQUE-in-MASQUE (forced to HTTP/2), never
+ * WireGuard or Gool classic. Psiphon <-> Aether runs inside the
+ * single bundled core (the legacy internal modes), so it works
+ * in both directions. A partner carrying selector/urltest
+ * dependencies or its own detour is not offered, because its
+ * dependencies are not part of the chain.
+ */
+export const chainModes = ["alone", "after", "before"];
+export const chainOf = (node?: Server | null): ChainSettings => {
+  const chain = node?.chain;
+  return {
+    mode: chainModes.includes(String(chain?.mode)) ? String(chain!.mode) : "alone",
+    partnerId: String(chain?.partnerId || ""),
+    partnerName: String(chain?.partnerName || ""),
+  };
+};
+export const hasDeps = (node: Server): boolean =>
+  !!node.deps &&
+  Object.values(node.deps).some(
+    (items: any) => Array.isArray(items) && items.length > 0,
+  );
+/** Whether a profile is alone: no universal or built-in chain. */
+export function isAlone(node: Server): boolean {
+  if (chainOf(node).mode !== "alone") return false;
+  if (node.raw.type === "psiphon")
+    return psiphonSettings(node.raw).mode === "alone";
+  if (node.raw.type === "tor" && node.raw.tor)
+    return torSettings(node.raw).mode === "alone";
+  return true;
+}
+/** Whether a profile can be picked as a chain partner. */
+export function chainPartnerOk(node: Server): boolean {
+  return (
+    supported.includes(node.raw.type) &&
+    node.raw.type !== "bond" &&
+    !node.raw.detour &&
+    !hasDeps(node) &&
+    isAlone(node)
+  );
+}
+const aetherProtocolOf = (node: Server): string =>
+  aetherSettings(node.raw).protocol;
+/*
+ * Validate one universal chain. `self` is the profile carrying
+ * the chain, `partner` the resolved partner (null when the id no
+ * longer exists). Returns a message key or "".
+ */
+export function chainError(
+  self: Server,
+  chain: ChainSettings,
+  partner: Server | null,
+): string {
+  if (!chainModes.includes(chain.mode)) return "Invalid chain mode";
+  if (chain.mode === "alone") return "";
+  if (!chain.partnerId || !partner)
+    return "The chain partner no longer exists. Pick another partner or set the chain to Alone.";
+  if (partner.id === self.id)
+    return "A profile cannot chain with itself";
+  if (self.raw.type === "bond" || partner.raw.type === "bond")
+    return "Bond cannot be chained: it has no detour field";
+  if (!supported.includes(partner.raw.type) || partner.raw.detour || hasDeps(partner))
+    return "This partner cannot be chained";
+  if (!isAlone(partner))
+    return "The chain partner must be alone: remove its own chain first";
+  if (
+    (self.raw.type === "psiphon" &&
+      psiphonSettings(self.raw).mode !== "alone") ||
+    (self.raw.type === "tor" &&
+      self.raw.tor &&
+      torSettings(self.raw).mode !== "alone")
+  )
+    return "Use either the built-in chain mode or the universal chain, not both";
+  if (self.raw.detour) return "This profile already has its own detour";
+  if (self.raw.type === partner.raw.type && ["aether", "psiphon"].includes(self.raw.type))
+    return self.raw.type === "aether"
+      ? "Two Aether profiles cannot chain together"
+      : "Two Psiphon profiles cannot chain together";
+  /*
+   * Aether as the exit hop dials through the first hop over the
+   * core's --upstream SOCKS5 (TCP only): WireGuard-based Aether
+   * protocols cannot ride it. The Psiphon -> Aether direction is
+   * the legacy internal mode and has the same protocol rule.
+   */
+  const exit = chain.mode === "after" ? self : partner;
+  if (
+    exit.raw.type === "aether" &&
+    ["wg", "gool-classic"].includes(aetherProtocolOf(exit))
+  )
+    return "Aether after another hop needs MASQUE, Gool or MASQUE-in-MASQUE; WireGuard cannot ride an upstream proxy";
+  return "";
+}
+/** Resolve a node's chain partner from the full profile list. */
+export function chainPartner(
+  node: Server,
+  all: Server[],
+): Server | null {
+  const chain = chainOf(node);
+  if (chain.mode === "alone") return null;
+  return all.find((n) => n.id === chain.partnerId) || null;
+}
+/*
+ * The node as sent to Rust for connect/probe: the profile itself
+ * plus its resolved partner as chainNode (absent when alone).
+ * Throws a message key when the chain is broken, so a deleted or
+ * newly-chained partner fails clearly instead of silently
+ * connecting alone.
+ */
+export function withChainNode(node: Server, all: Server[]): Obj {
+  const chain = chainOf(node);
+  if (chain.mode === "alone") return { ...node, chain };
+  const partner = chainPartner(node, all);
+  const problem = chainError(node, chain, partner);
+  if (problem) throw Error(problem);
+  return { ...node, chain, chainNode: partner };
 }
 
 /*
@@ -2536,8 +2687,56 @@ export function statusIconMode(
   return online || held ? mode : "off";
 }
 export function resetSettings(current: Obj): Obj {
-  return { ...defaults, lang: current.lang || defaults.lang };
+  /*
+   * Clone the mutable defaults: sharing defaults.customRules by
+   * reference would let later rule edits mutate the defaults
+   * themselves, so the next reset would keep the edited rules.
+   */
+  return {
+    ...defaults,
+    customRules: [],
+    lang: current.lang || defaults.lang,
+  };
 }
+/*
+ * Settings keys that change the running tunnel: editing one while
+ * connected reconnects automatically (debounced in the UI) instead
+ * of silently applying only on the next manual reconnect.
+ * Appearance, delay-test and LAN-sharing keys are not here: they
+ * apply live or only affect the next test.
+ */
+export const tunnelSettingKeys = [
+  "mode",
+  "proxyPort",
+  "port",
+  "dns",
+  "bootstrap",
+  "strategy",
+  "mtu",
+  "stack",
+  "bypassLan",
+  "regional",
+  "region",
+  "geoSite",
+  "geoIp",
+  "apps",
+  "processes",
+  "dnsDirect",
+  "directResolver",
+  "noCache",
+  "fakeDns",
+  "mux",
+  "streams",
+  "padding",
+  "fragment",
+  "fragmentDelay",
+  "log",
+  "webrtc",
+  "hold",
+  "customRules",
+];
+export const isTunnelSetting = (key: string): boolean =>
+  tunnelSettingKeys.includes(key);
 /** Validate the system-proxy port; returns a message key or "". */
 export function proxyPortError(s: Obj): string {
   const port = Number(s.proxyPort);

@@ -33,7 +33,7 @@ Veloce data, not OS-managed WebView caches.
    1-32). Ordinary URL probes share a dedicated core prepared when the server list opens.
    After connecting, Overview shows the connected config's ping in the Latency metric
    when that config has a delay test; click it to measure again.
-3. Choose the mode **before** connecting:
+3. Choose the mode (changing it while connected reconnects automatically):
    - **VPN** (TUN, default) — captures traffic through a virtual interface and needs
      administrator permission (UAC, polkit or macOS authorization), asked once per app
      session: disconnecting or switching servers does not prompt again. Linux requires
@@ -62,10 +62,15 @@ Veloce data, not OS-managed WebView caches.
 - Direct routes reveal your local network address to their destinations.
 - Verify routing, leak behavior and DNS before relying on this build.
 
-Network edits in Settings/Routing take effect on reconnect, except LAN/Wi-Fi sharing,
-which can start/stop and be re-applied live while connected. Settings → Reset to default
-(with confirmation) resets every setting without deleting servers, profiles or favorites
-(the interface language is kept). While connected, the Home server card shows the exit
+Tunnel-affecting Settings/Routing edits (region routing, custom rules, split tunneling,
+DNS, service mode, WebRTC route, mux/fragment, ports, …) reconnect automatically while
+connected (debounced, through the server-switching path); appearance and delay-test
+settings apply live, and LAN/Wi-Fi sharing can start/stop and be re-applied live.
+Reset to default (Routing page or Settings → General, with confirmation) resets every
+setting without deleting servers, profiles or favorites (the interface language is
+kept) and also works while connected, reconnecting with the defaults. Every Manual,
+VPN, Aether, Psiphon and Tor profile also has a **Chain** select (default Alone) to
+chain it before/after any other alone profile — see [Profiles](Profiles.md). While connected, the Home server card shows the exit
 flag and city/country from ipwho.is (freeipapi.com fallback) through the tunnel/proxy:
 first try 2 seconds after connecting, up to 5 tries, otherwise only the globe icon.
 Once received it stays for that connection: switching tabs/pages, opening the

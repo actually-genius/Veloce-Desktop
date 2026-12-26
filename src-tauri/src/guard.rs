@@ -1215,6 +1215,7 @@ mod tests {
             aether_port: None,
             chain_port: None,
             data_dir: None,
+            chain_node: None,
         }
     }
 
