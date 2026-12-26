@@ -4,6 +4,15 @@ All notable changes to Veloce Desktop are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **Check updates no longer fails with HTTP 403** (#6): the update
+  check asked the unauthenticated GitHub API, which is rate-limited
+  per IP, so shared VPN/NAT exits hit the limit. It now reads the
+  newest version from the github.com releases/latest redirect,
+  which needs no API quota.
+
 ## [0.3.24] - 2026-12-27
 
 ### Added

@@ -257,13 +257,47 @@ async fn tor_bridges(transport: String, ipv6: bool) -> Result<Vec<String>> {
     })
     .await
 }
+/*
+ * Latest-release version from a github.com redirect target such as
+ * ".../releases/tag/v0.3.24". Kept separate from the request below
+ * so the parsing is unit-testable without the network.
+ */
+fn parse_release_tag(url: &str) -> Option<semver::Version> {
+    let tag = url.trim_end_matches('/').rsplit('/').next()?;
+    semver::Version::parse(tag.trim_start_matches('v')).ok()
+}
 #[tauri::command]
 async fn update() -> Result<Value> {
-    blocking(||{
- let data:Value=serde_json::from_str(&fetch("https://api.github.com/repos/frank-vpl/Veloce-Desktop/releases/latest",false)?).map_err(err)?;
- let latest=semver::Version::parse(data["tag_name"].as_str().ok_or("Missing tag")?.trim_start_matches('v')).map_err(err)?;
- Ok(json!({"new":latest>semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap(),"version":latest.to_string()}))
- }).await
+    blocking(|| {
+        /*
+         * Ask github.com, not api.github.com: the unauthenticated API
+         * is rate-limited per IP (60/hour), so users behind a shared
+         * VPN/NAT exit saw "HTTP 403" from Check updates (issue #6).
+         * The releases/latest page simply redirects to the newest
+         * tag, which carries the version and needs no API quota.
+         */
+        let client = reqwest::blocking::Client::builder()
+            .user_agent(concat!("Veloce/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(22))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(err)?;
+        let res = client
+            .get("https://github.com/frank-vpl/Veloce-Desktop/releases/latest")
+            .send()
+            .map_err(|e| e.without_url().to_string())?;
+        let location = res
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| format!("HTTP {}", res.status()))?;
+        let latest = parse_release_tag(location).ok_or("Missing tag")?;
+        Ok(json!({
+            "new": latest > semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap(),
+            "version": latest.to_string()
+        }))
+    })
+    .await
 }
 fn stop(app: &App) -> Result<()> {
     lan::stop();
@@ -994,4 +1028,16 @@ fn status_icons_exist_per_mode() {
     }
     assert!(status_icon_bytes("off").is_none());
     assert!(status_icon_bytes("bogus").is_none());
+}
+
+#[test]
+fn parses_release_tag_from_redirect() {
+    let url = "https://github.com/frank-vpl/Veloce-Desktop/releases/tag/v0.3.24";
+    assert_eq!(parse_release_tag(url).unwrap().to_string(), "0.3.24");
+    assert_eq!(
+        parse_release_tag(&format!("{url}/")).unwrap().to_string(),
+        "0.3.24"
+    );
+    assert!(parse_release_tag("https://github.com/frank-vpl/Veloce-Desktop/releases").is_none());
+    assert!(parse_release_tag("").is_none());
 }
