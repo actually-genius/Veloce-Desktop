@@ -612,11 +612,12 @@ async fn stats(state: State<'_, Shared>) -> Result<Value> {
     .await
 }
 fn measure(
-    req: Request,
+    mut req: Request,
     base: &std::path::Path,
     manager: &delay::Manager,
     lease: &delay::Lease,
 ) -> Result<u64> {
+    req.normalize();
     let cancel = &lease.cancel;
     if cancel.load(Ordering::SeqCst) {
         return Err(delay::STOPPED.into());

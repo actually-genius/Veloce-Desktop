@@ -75,6 +75,7 @@ import {
   chainOf,
   chainPartner,
   withChainNode,
+  chainRequest,
   isTunnelSetting,
   bytes,
   clock,
@@ -508,7 +509,7 @@ function App() {
         value = [28, 36, 49, 61, 103, 114, 129, 169][list.indexOf(n)] || 76;
       } else
         value = await invoke<number>("probe", {
-          request: { node: withChainNode(n, list), settings },
+          request: chainRequest(n, list, settings),
           batchId,
         });
     } catch {}
@@ -689,10 +690,11 @@ function App() {
       else if (down) await invoke("disconnect");
       else
         await invoke("connect", {
-          request: {
-            node: withChainNode(n!, store.sources.flatMap((x) => x.nodes)),
-            settings: store.settings,
-          },
+          request: chainRequest(
+            n!,
+            store.sources.flatMap((x) => x.nodes),
+            store.settings,
+          ),
         });
       if (switching) save({ ...previous.current, selected: n!.id });
       if (down) clearExitLocation();

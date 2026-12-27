@@ -51,6 +51,25 @@ pub struct Request {
     #[serde(default)]
     pub data_dir: Option<String>,
 }
+impl Request {
+    /*
+     * Accept the chain partner wherever the frontend put it: the
+     * contract is chainNode beside node, but 0.3.23/0.3.24 sent it
+     * inside node, which silently broke every universal chain.
+     * Move an inside-node partner out so both shapes work.
+     */
+    pub fn normalize(&mut self) {
+        if self.chain_node.is_none() {
+            if let Some(obj) = self.node.as_object_mut() {
+                if let Some(partner) = obj.remove("chainNode") {
+                    if partner.is_object() {
+                        self.chain_node = Some(partner);
+                    }
+                }
+            }
+        }
+    }
+}
 /// This machine's private LAN address, if it has one.
 pub fn lan() -> Option<String> {
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
@@ -1916,11 +1935,20 @@ pub fn build(
         Some("off") => "fatal",
         _ => "warn",
     };
+    /*
+     * Only fields the bundled Hiddify (sing-box) core accepts may
+     * appear here: it rejects unknown fields outright
+     * (log.disable_color killed every connect and delay test in
+     * 0.3.22-0.3.24) and refuses deprecated ones without an env
+     * opt-in (dns.independent_cache). ANSI colours in core output
+     * are stripped when logs are captured (worker::drain_logs),
+     * and the DNS cache is separated per server by the core.
+     */
     let mut cfg = json!({
-    "log":{"level":log_level,"disabled":probe || s["log"] == "off","disable_color":true,"timestamp":true},
+    "log":{"level":log_level,"disabled":probe || s["log"] == "off","timestamp":true},
     "inbounds":ins,"outbounds":out,"endpoints":ep,
     "route":{"auto_detect_interface":tun,"rules":rules,"rule_set":sets,"default_domain_resolver":"v-bootstrap","final":"v-selected"},
-    "dns":{"servers":servers,"rules":dr,"final":"v-dns","strategy":s["strategy"],"disable_cache":s["noCache"],"independent_cache":true},
+    "dns":{"servers":servers,"rules":dr,"final":"v-dns","strategy":s["strategy"],"disable_cache":s["noCache"]},
     "experimental":{"clash_api":{"external_controller":format!("127.0.0.1:{api}"),"secret":secret}}
     });
     if (s["strategy"] == "ipv4_only" || s["strategy"] == "ipv6_only") && tun {
@@ -1981,7 +2009,7 @@ mod tests {
         assert!(rules
             .iter()
             .all(|rule| rule["domain_suffix"] != json!(["conditional.example"])));
-        assert_eq!(cfg["dns"]["independent_cache"], true);
+        assert!(cfg["dns"].get("independent_cache").is_none());
         assert_eq!(cfg["dns"]["final"], "v-dns");
         r.settings["dnsDirect"] = json!(false);
         let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
@@ -1997,6 +2025,31 @@ mod tests {
         let probe = build(&r, Path::new("resources"), 12334, 12335, "secret", true).unwrap();
         assert!(probe["dns"]["rules"].as_array().unwrap().is_empty());
         assert_eq!(probe["log"]["disabled"], true);
+    }
+    #[test]
+    fn core_config_has_no_rejected_fields() {
+        // Regression: log.disable_color (unknown field) and
+        // dns.independent_cache (deprecated, env-gated) made the
+        // bundled core exit on every config in 0.3.22-0.3.24:
+        // "Hiddify Core stopped" on connect, Test failed on ping.
+        let r = request();
+        for probe in [false, true] {
+            let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", probe).unwrap();
+            assert!(cfg["log"].get("disable_color").is_none());
+            assert!(cfg["dns"].get("independent_cache").is_none());
+        }
+    }
+    #[test]
+    fn chain_partner_inside_node_is_accepted() {
+        // 0.3.23/0.3.24 frontend shape: chainNode inside node.
+        let mut r = request();
+        r.node = json!({"id":"a","raw":{"type":"vless","tag":"A","server":"a.example","server_port":443,"uuid":"00000000-0000-0000-0000-000000000001"},
+            "chain":{"mode":"after","partnerId":"b","partnerName":"B"},
+            "chainNode":{"id":"b","raw":{"type":"vless","tag":"B","server":"b.example","server_port":443,"uuid":"00000000-0000-0000-0000-000000000002"}}});
+        r.normalize();
+        assert_eq!(r.chain_node.as_ref().unwrap()["id"], "b");
+        assert!(r.node.get("chainNode").is_none());
+        assert!(chain_info(&r).unwrap().is_some());
     }
     #[test]
     fn selected_log_level_controls_core() {

@@ -1368,6 +1368,7 @@ import {
   torModes,
   isAlone,
   withChainNode,
+  chainRequest,
   isTunnelSetting,
   aetherRaw,
   aetherDefaults,
@@ -1390,6 +1391,11 @@ test("universal chain: alone default, after/before resolve partner by id", () =>
   // Absent chain is alone, and alone sends no partner.
   assert.equal(chainOf(generic).mode, "alone");
   assert.equal(withChainNode(generic, [generic]).chainNode, undefined);
+  // Request shape: chainNode beside node, never inside it
+  // (0.3.23/0.3.24 sent it inside and chains never connected).
+  const aloneReq = chainRequest(generic, [generic], { mode: "tun" });
+  assert.equal(aloneReq.chainNode, undefined);
+  assert.equal(aloneReq.node.chainNode, undefined);
   const all = [generic, wg, aether, psiphon, tor];
   for (const partner of [wg, aether, psiphon, tor]) {
     assert.equal(chainPartnerOk(partner), true, partner.raw.type);
@@ -1418,6 +1424,10 @@ test("universal chain: chained partner is an alone hop, honest limits", () => {
   assert.equal(chainError(generic, chain, chainedPartner), "");
   const sent = withChainNode({ ...generic, chain }, [generic, chainedPartner]);
   assert.equal(sent.chainNode.id, "g2");
+  const req = chainRequest({ ...generic, chain }, [generic, chainedPartner], {});
+  assert.equal(req.chainNode.id, "g2");
+  assert.equal(req.node.chainNode, undefined);
+  assert.equal(req.node.chain.mode, "after");
   assert.equal(sent.chainNode.chain.mode, "alone");
   // The saved partner keeps its own chain untouched.
   assert.equal(chainedPartner.chain.mode, "after");

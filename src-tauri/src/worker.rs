@@ -196,15 +196,39 @@ type LogBuffer = Arc<Mutex<VecDeque<String>>>;
 const LOG_LINES: usize = 400;
 const LOG_LINE_BYTES: usize = 2048;
 
+/*
+ * The core colourises its output (there is no log.disable_color
+ * field the bundled core accepts); strip ANSI escape sequences
+ * so the log viewer and error messages stay readable.
+ */
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            // CSI sequence: ESC [ params final-byte (0x40..=0x7e).
+            let mut peek = chars.clone();
+            if peek.next() == Some('[') {
+                chars = peek;
+                for c in chars.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&c) {
+                        break;
+                    }
+                }
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
 fn drain_logs(mut output: impl Read + Send + 'static, logs: LogBuffer) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut chunk = [0u8; 4096];
         let mut line = Vec::with_capacity(LOG_LINE_BYTES);
         let push = |line: &mut Vec<u8>| {
             if !line.is_empty() {
-                let text = String::from_utf8_lossy(line)
-                    .trim_end_matches('\r')
-                    .to_string();
+                let text = strip_ansi(String::from_utf8_lossy(line).trim_end_matches('\r'));
                 if let Ok(mut tail) = logs.lock() {
                     if tail.len() == LOG_LINES {
                         tail.pop_front();
@@ -333,7 +357,6 @@ fn supervise(port: &str, key: &str) -> Result<()> {
     let mut data = vec![0; size];
     stream.read_exact(&mut data).map_err(err)?;
     let payload: Value = serde_json::from_slice(&data).map_err(err)?;
-    let interactive = payload.get("probe_group").is_none() && payload[4] != true;
     let mut core = if let Some(config) = payload.get("probe_group") {
         // Only the authenticated parent sends this generated, probe-only config.
         spawn_core_config(&root()?, config)?
@@ -345,13 +368,16 @@ fn supervise(port: &str, key: &str) -> Result<()> {
     stream
         .set_read_timeout(Some(Duration::from_millis(250)))
         .map_err(err)?;
+    /*
+     * Answer status/log commands for probe sessions too, and stay
+     * alive after the core exits until the parent disconnects:
+     * otherwise a probe core that dies on a bad config takes its
+     * FATAL log line with it and the parent can only guess.
+     */
     loop {
-        if !interactive && core.exited() {
-            break;
-        }
         let mut command = [0u8];
         match stream.read(&mut command) {
-            Ok(1) if interactive => {
+            Ok(1) => {
                 let reply = match command[0] {
                     b'S' => json!({"running": !core.exited()}),
                     b'L' | b'C' => json!({"logs": log_tail(&core.logs, command[0] == b'C')}),
@@ -421,19 +447,17 @@ fn spawn_core_config(root: &Path, config: &Value) -> Result<Core> {
         // of degrading to a spawn that can show a Tor window.
         return spawn_core_windows(root, config);
     }
-    let capture = config["log"]["disabled"] != true;
+    /*
+     * Always capture: log.disabled only quiets normal core logs,
+     * but a fatal config error is printed regardless and must
+     * reach the log viewer / error message instead of /dev/null
+     * (that is how 0.3.22-0.3.24 hid the real failure reason).
+     * The tail is bounded (LOG_LINES), so this stays small.
+     */
     let child = quiet(&mut command)
         .stdin(Stdio::piped())
-        .stdout(if capture {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stderr(if capture {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(err)?;
     #[cfg(windows)]
@@ -513,7 +537,7 @@ fn spawn_core_windows(root: &Path, config: &Value) -> Result<Core> {
         }
         // Only the read end is inherited by the worker.
         SetHandleInformation(write_pipe, HANDLE_FLAG_INHERIT, 0);
-        let capture = config["log"]["disabled"] != true;
+        let capture = true; // always: see spawn_core
         let mut log_read: HANDLE = std::ptr::null_mut();
         let log_write: HANDLE;
         if capture {
@@ -1071,7 +1095,7 @@ impl Session {
                 return Err(crate::aether::CANCELLED.into());
             }
             if !session.alive() {
-                return Err("Hiddify Core stopped".into());
+                return Err(session.stopped_error("Hiddify Core stopped.").into());
             }
             if TcpStream::connect_timeout(
                 &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
@@ -1103,6 +1127,7 @@ impl Session {
             last_logs(true);
         }
         let mut owned = req.clone();
+        owned.normalize();
         let req = &mut owned;
         let tun = !probe && req.settings["mode"] == "tun";
         // Proxy service mode serves the mixed inbound on its own
@@ -1337,10 +1362,11 @@ impl Session {
                 return Err(crate::aether::CANCELLED.into());
             }
             if !session.alive() {
-                return Err(
-                    "Hiddify Core stopped. Check server, DNS, permissions and network support."
-                        .into(),
-                );
+                return Err(session
+                    .stopped_error(
+                        "Hiddify Core stopped. Check server, DNS, permissions and network support.",
+                    )
+                    .into());
             }
             if session.stats().is_some() && TcpStream::connect(("127.0.0.1", port)).is_ok() {
                 if let Some((kind, node)) = &after_child {
@@ -1390,15 +1416,42 @@ impl Session {
         read_frame(&mut stream)?.ok_or_else(|| "Core closed the connection".into())
     }
     pub fn logs(&self, clear: bool) -> Result<Vec<String>> {
-        if !self.interactive {
-            return Ok(vec![]);
-        }
+        // Probe sessions too: their fatal lines explain a failed
+        // delay test. Only interactive sessions are saved as the
+        // previous session's logs (see Drop).
+        let _ = self.interactive;
         let reply = if self.tun {
             helper_command(&json!({"cmd":"logs","clear":clear}))?
         } else {
             self.supervisor_command(if clear { b'C' } else { b'L' })?
         };
         serde_json::from_value(reply["logs"].clone()).map_err(err)
+    }
+    /*
+     * "Hiddify Core stopped" alone sent users (and us) guessing
+     * for three releases. Append the core's own last log line --
+     * usually the exact FATAL reason -- waiting briefly for the
+     * capture thread to deliver it after the process exits.
+     */
+    pub fn stopped_error(&self, base: &str) -> String {
+        let deadline = Instant::now() + Duration::from_millis(600);
+        loop {
+            if let Ok(lines) = self.logs(false) {
+                if let Some(line) = lines.iter().rev().find(|l| !l.trim().is_empty()) {
+                    let line = line.trim();
+                    let line = if line.chars().count() > 300 {
+                        line.chars().take(300).collect::<String>() + "..."
+                    } else {
+                        line.to_owned()
+                    };
+                    return format!("{base} Core said: {line}");
+                }
+            }
+            if Instant::now() >= deadline {
+                return base.to_owned();
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
     }
     pub fn alive(&self) -> bool {
         if self.aether.as_ref().is_some_and(|a| !a.alive()) {
@@ -1409,18 +1462,12 @@ impl Session {
                 .map(|reply| reply["running"] == true)
                 .unwrap_or(false);
         }
-        if self.interactive {
-            return self
-                .supervisor_command(b'S')
-                .map(|reply| reply["running"] == true)
-                .unwrap_or(false);
-        }
-        match self.control.as_ref() {
-            Some(control) => {
-                matches!(control.peek(&mut [0]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
-            }
-            None => false,
-        }
+        // The supervisor stays up after the core exits (so its log
+        // tail can still be read), so ask it instead of peeking at
+        // the control socket for EOF.
+        self.supervisor_command(b'S')
+            .map(|reply| reply["running"] == true)
+            .unwrap_or(false)
     }
     pub fn stats(&self) -> Option<Value> {
         let resp = reqwest::blocking::Client::builder()
@@ -1471,6 +1518,14 @@ fn core_log_tail_is_bounded_and_clearable() {
     assert_eq!(lines.last().unwrap().len(), LOG_LINE_BYTES);
     assert!(log_tail(&logs, true).is_empty());
     assert!(log_tail(&logs, false).is_empty());
+}
+#[test]
+fn ansi_colours_are_stripped_from_core_logs() {
+    assert_eq!(
+        strip_ansi("\u{1b}[31mFATAL\u{1b}[0m[0000] decode config"),
+        "FATAL[0000] decode config"
+    );
+    assert_eq!(strip_ansi("plain"), "plain");
 }
 #[test]
 fn cli_output() {

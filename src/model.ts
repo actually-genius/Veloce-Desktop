@@ -2420,6 +2420,24 @@ export function withChainNode(node: Server, all: Server[]): Obj {
   // A chained partner contributes its core alone (see alonePartner).
   return { ...node, chain, chainNode: alonePartner(partner!) };
 }
+/*
+ * The connect/probe request shape Rust expects: chainNode BESIDE
+ * node, not inside it. 0.3.23/0.3.24 sent it inside node, so the
+ * backend never saw the partner and every universal chain failed
+ * with "partner no longer exists". Prepare-probes keeps the
+ * inside-node form (its nodes are a plain list; chained profiles
+ * never join the shared probe core anyway).
+ */
+export function chainRequest(
+  node: Server,
+  all: Server[],
+  settings: Obj,
+): Obj {
+  const { chainNode, ...sent } = withChainNode(node, all);
+  return chainNode
+    ? { node: sent, chainNode, settings }
+    : { node: sent, settings };
+}
 
 /*
  * ---- Custom routing rules ----

@@ -6,7 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.3.25] - 2026-12-27
+
 ### Fixed
+- **"Hiddify Core stopped" on every connect and "Test failed" on
+  every ping since 0.3.22**: the generated core config carried two
+  fields the bundled Hiddify (sing-box) core rejects —
+  `log.disable_color` (unknown field) and `dns.independent_cache`
+  (deprecated, refused without an env opt-in) — so the core exited
+  immediately on connect and on delay tests alike. Both fields are
+  gone (ANSI colours are stripped when logs are captured; the core
+  separates its DNS cache per server itself). Verified by running
+  the generated configs in the released Windows core.
+- **Universal chains never connected (0.3.23/0.3.24)**: the
+  frontend sent the chain partner as `chainNode` inside the node
+  while the backend expects it beside the node, so every chained
+  profile failed with "partner no longer exists". The request
+  shape is fixed, and the backend also accepts the old shape.
+- **Core failures now show the core's own reason**: when the core
+  stops during connect or a delay test, the error appends its last
+  log line (usually the exact FATAL message) instead of only
+  "Hiddify Core stopped". Core output is always captured into the
+  bounded in-RAM tail, even when logging is off or probing.
 - **Check updates no longer fails with HTTP 403** (#6): the update
   check asked the unauthenticated GitHub API, which is rate-limited
   per IP, so shared VPN/NAT exits hit the limit. It now reads the

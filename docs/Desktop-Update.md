@@ -1,4 +1,4 @@
-# Desktop update — 0.3.24
+# Desktop update — 0.3.25
 
 Base: frank-vpl/Veloce-Desktop, main commit
 `10f57ddbcdae19b854535bdb266338128e028e30`.
@@ -22,7 +22,7 @@ Base: frank-vpl/Veloce-Desktop, main commit
   not a fabricated application event log. Retains the latest 400 bounded lines
   in RAM, with Copy/Clear controls. Previous session tail remains until the
   next connect or process exit. Logs can reveal destinations; copy only when
-  you intentionally choose to share them. Probe sessions do not collect logs.
+  you intentionally choose to share them. Probe sessions collect their bounded tail too, so a failed delay test can show the core's own reason; only interactive sessions become the previous-session tail.
 - Manual add/edit: JSON label; ordered ALPN presets with custom values; transport
   header name/value editor with common name suggestions, repeated values and
   raw JSON mode; TLS `allowInsecure` maps to the native `insecure` boolean and
