@@ -510,6 +510,25 @@ wonderland
   // Without a remote line it is not sniffed as OpenVPN at all; the
   // VPN tab reports that as an invalid .ovpn instead.
   assert.equal(openvpn("client\ndev tun\nauth-user-pass\n"), null);
+  // Windscribe-style provider file: reneg-sec far past a day and the
+  // legacy ncp-ciphers name must import, not error or drop ciphers.
+  const ws = openvpn(
+    "client\ndev tun\nproto udp\nremote vpn.example.com 443\nauth-user-pass\nreneg-sec 432000\ncipher AES-256-GCM\nncp-ciphers AES-256-GCM:AES-256-CBC:AES-128-GCM\nauth SHA512\nkey-direction 1\n<ca>\nCA-DATA\n</ca>\n<tls-auth>\nTA-DATA\n</tls-auth>\n",
+    "Windscribe",
+  );
+  assert.equal(ws.renegotiate_interval, "432000s");
+  assert.deepEqual(ws.data_ciphers, [
+    "AES-256-GCM",
+    "AES-256-CBC",
+    "AES-128-GCM",
+  ]);
+  assert.equal(ws.data_ciphers_fallback, "AES-256-GCM");
+  const noReneg = openvpn(
+    "client\ndev tun\nremote vpn.example.com 1194\nreneg-sec 0\n<ca>\nCA-DATA\n</ca>\n",
+    "NoReneg",
+  );
+  assert.equal(noReneg.renegotiate_disabled, true);
+  assert.equal(noReneg.renegotiate_interval, undefined);
 });
 
 test("auth-user-pass .ovpn without credentials imports and asks at connect", async () => {

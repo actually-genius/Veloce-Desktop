@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+### Fixed
+- OpenVPN .ovpn import no longer rejects provider files whose
+  `reneg-sec` exceeds one day (Windscribe ships 432000, five days,
+  which failed with "Invalid OpenVPN renegotiation"); `reneg-sec 0`
+  now maps to disabled renegotiation like Android, and the legacy
+  `ncp-ciphers` list is imported as `data_ciphers` instead of being
+  silently dropped.
+
 ## [0.3.26] - 2026-12-27 (local repair, not published)
 
 ### Fixed

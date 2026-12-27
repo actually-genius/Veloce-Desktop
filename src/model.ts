@@ -1220,7 +1220,11 @@ export function openvpn(raw: string, name = ""): Obj | null {
         out.cipher = value;
         break;
       case "data-ciphers":
-        out.data_ciphers = value.split(":").filter(Boolean);
+      // ncp-ciphers is the pre-2.5 name providers (e.g. Windscribe)
+      // still ship; it is the same negotiated cipher list.
+      case "ncp-ciphers":
+        if (key === "data-ciphers" || !out.data_ciphers)
+          out.data_ciphers = value.split(":").filter(Boolean);
         break;
       case "data-ciphers-fallback":
         out.data_ciphers_fallback = value;
@@ -1272,9 +1276,14 @@ export function openvpn(raw: string, name = ""): Obj | null {
       case "ping-restart":
         out.ping_restart = `${int(value, 0, 3600, "Invalid OpenVPN ping")}s`;
         break;
-      case "reneg-sec":
-        out.renegotiate_interval = `${int(value, 0, 86400, "Invalid OpenVPN renegotiation")}s`;
+      case "reneg-sec": {
+        // Providers ship values far past a day (Windscribe: 432000,
+        // five days); 0 disables renegotiation, as on Android.
+        const reneg = int(value, 0, 31536000, "Invalid OpenVPN renegotiation");
+        if (reneg === 0) out.renegotiate_disabled = true;
+        else out.renegotiate_interval = `${reneg}s`;
         break;
+      }
       case "explicit-exit-notify":
         out.explicit_exit_notify = int(
           value || "1",
