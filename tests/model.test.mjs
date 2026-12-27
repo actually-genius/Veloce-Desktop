@@ -23,6 +23,24 @@ test("private deep link and malformed URL", () => {
   assert.throws(() => incoming("https://user:pass@example.org"));
   assert.throws(() => incoming("file:///etc/hosts"));
   assert.equal(incoming("http://example.org").http, true);
+  // A provider '#label' fragment (or a bare trailing '#') is
+  // stripped, not rejected; the query survives untouched.
+  assert.equal(
+    incoming("https://example.org/sub.txt#(Provider.t.me)").url,
+    "https://example.org/sub.txt",
+  );
+  assert.equal(
+    incoming("https://example.org/sub.txt#").url,
+    "https://example.org/sub.txt",
+  );
+  assert.equal(
+    incoming("https://example.org/sub.txt?x=a+b#name").url,
+    "https://example.org/sub.txt?x=a+b",
+  );
+  assert.equal(
+    incoming("veloce://https://example.org/sub.txt#(Provider)").url,
+    "https://example.org/sub.txt",
+  );
 });
 test("Base64 layers and native endpoint wrapper", () => {
   const raw = "vless://test@localhost:443";

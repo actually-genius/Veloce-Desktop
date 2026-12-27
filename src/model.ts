@@ -254,16 +254,25 @@ export function incoming(input: string) {
     }
   }
   const u = new URL(url);
+  /*
+   * Providers often append a label after '#', as in
+   * ".../sub.txt#(Provider.t.me)" or a bare trailing '#'. A
+   * fragment is client-side only and is never sent to the
+   * server, so accept the link and store and fetch it without
+   * the fragment instead of rejecting it. The cut is textual
+   * so the rest of the URL (query encoding and all) is kept
+   * exactly as pasted.
+   */
+  const clean = url.split("#", 1)[0];
   if (
     !["http:", "https:"].includes(u.protocol) ||
     u.username ||
     u.password ||
-    u.hash ||
     url.length > 8192 ||
-    url.includes("\\")
+    clean.includes("\\")
   )
     throw Error("Invalid subscription URL");
-  return { url, name: name || u.hostname, http: u.protocol === "http:" };
+  return { url: clean, name: name || u.hostname, http: u.protocol === "http:" };
 }
 export const isWireGuard = (text: string) =>
   /^[ \t]*\[(?:interface|peer)\][ \t]*$/im.test(text);

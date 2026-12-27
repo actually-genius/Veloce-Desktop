@@ -85,18 +85,27 @@ async fn save(state: State<'_, Shared>, data: Value, new_pass: Option<String>) -
     blocking(move || app.vault.save(data, new_pass)).await
 }
 fn checked_url(text: &str, allow_http: bool) -> Result<url::Url> {
-    if text.len() > 8192 || text.contains('\\') || text.chars().any(|c| c.is_control()) {
+    let head = text.split('#').next().unwrap_or(text);
+    if text.len() > 8192 || head.contains('\\') || text.chars().any(|c| c.is_control()) {
         return Err("Invalid URL".into());
     }
-    let u = url::Url::parse(text).map_err(err)?;
+    let mut u = url::Url::parse(text).map_err(err)?;
     if !(u.scheme() == "https" || (u.scheme() == "http" && allow_http))
         || !u.username().is_empty()
         || u.password().is_some()
-        || u.fragment().is_some()
         || u.port() == Some(0)
     {
         return Err("Check URL or allow HTTP".into());
     }
+    /*
+     * Providers often append a label after '#' to subscription
+     * links (".../sub.txt#(Provider.t.me)", or a bare trailing
+     * '#'). A fragment is client-side only and is never sent to
+     * the server, so strip it instead of rejecting the link;
+     * this also keeps a stored URL that still carries one
+     * refreshing. Credentials in the URL stay rejected.
+     */
+    u.set_fragment(None);
     Ok(u)
 }
 fn fetch(text: &str, allow: bool) -> Result<String> {
@@ -1004,11 +1013,30 @@ fn exit_location_parsers() {
 #[test]
 fn rejects_bad_urls_and_paths() {
     assert!(checked_url("https://example.net/sub?x=abc", false).is_ok());
+    // A provider '#label' fragment (or a bare trailing '#') is
+    // stripped, not rejected; the query survives untouched.
+    assert_eq!(
+        checked_url("https://example.net/sub.txt#(Provider.t.me)", false)
+            .unwrap()
+            .as_str(),
+        "https://example.net/sub.txt"
+    );
+    assert_eq!(
+        checked_url("https://example.net/sub.txt#", false)
+            .unwrap()
+            .as_str(),
+        "https://example.net/sub.txt"
+    );
+    assert_eq!(
+        checked_url("https://example.net/sub?x=abc#name", false)
+            .unwrap()
+            .as_str(),
+        "https://example.net/sub?x=abc"
+    );
     for u in [
         "http://example.net",
         "file:///tmp/test",
         "https://u:p@example.net",
-        "https://example.net/#id",
     ] {
         assert!(checked_url(u, false).is_err())
     }

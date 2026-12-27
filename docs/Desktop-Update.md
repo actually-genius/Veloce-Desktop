@@ -1,4 +1,4 @@
-# Desktop update — 0.3.27
+# Desktop update — 0.3.28
 
 Base: frank-vpl/Veloce-Desktop, main commit
 `10f57ddbcdae19b854535bdb266338128e028e30`.

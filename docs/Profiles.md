@@ -10,7 +10,7 @@ local-subscription creation flow below) or **External link**, which
 opens the same Add profile dialog preset to the URL type. Veloce
 Desktop accepts:
 
-- **Subscription URL** — fetched and parsed; changing the URL keeps saved servers until refresh
+- **Subscription URL** — fetched and parsed; changing the URL keeps saved servers until refresh. A trailing `#label` fragment (as many providers append, e.g. `.../sub.txt#(Provider.t.me)`, or a bare `#`) is accepted and ignored — the fragment is never sent to the server and the stored URL is kept without it
 - **Share links** — pasted links for the supported protocols
 - **File** — one or more files, detected from their contents, never from the
   extension alone: WireGuard/AmneziaWG `.conf`, OpenVPN `.ovpn`, `.txt`

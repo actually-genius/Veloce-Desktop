@@ -4,6 +4,17 @@ All notable changes to Veloce Desktop are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.28] - 2026-12-27
+
+### Fixed
+- Subscription links carrying a `#` fragment import again: providers
+  append labels such as `.../sub.txt#(Provider.t.me)` (or a bare
+  trailing `#`), and the fragment — client-side only, never sent to
+  the server — is now stripped in the import form and in the fetch
+  path instead of rejecting the whole link with "Invalid
+  subscription URL". The stored subscription URL is the clean link
+  without the fragment, matching Android.
+
 ## [0.3.27] - 2026-12-27
 
 ### Fixed
