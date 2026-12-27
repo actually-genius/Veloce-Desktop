@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.3.26] - 2026-12-27 (local repair, not published)
+
+### Fixed
+- Keep the ordinary delay-test configuration close to 0.3.20: the
+  bootstrap and per-profile tunneled resolvers are sufficient; the
+  live-only Direct DNS resolver is created only when explicitly enabled.
+  No direct DNS or direct HTTP fallback is introduced for a proxied test.
+- Retry a fast shared-route transport/proxy-auth failure once in an
+  isolated, concurrency-limited session. Keep the 0.3.20 HEAD, warm/cold,
+  selected URL and successful-status measurement semantics.
+- Do not consume the automatic Home ping before it starts. Report the
+  backend reason for failed probes in the existing in-memory event list.
+- Prevent stale delayed auto-reconnect actions and preserve closely
+  spaced settings edits. Stop old LAN listeners on switch/failure and
+  wait for port release before rebinding; honor late connect cancellation.
+- Preserve the chain inbound routing rule ahead of the strict IP-version
+  guard for Psiphon after Tor.
+
+
 ## [0.3.25] - 2026-12-27
 
 ### Fixed

@@ -374,8 +374,14 @@ async fn connect(state: State<'_, Shared>, request: Request) -> Result<()> {
     blocking(move || {
         let mut lock = app.session.lock().map_err(err)?;
         Proxy::restore(&app.vault.base)?;
+        // Reconnect/switch replaces the old LAN forwarding listener too,
+        // even if the new connection fails or sharing is now disabled.
+        lan::stop();
         *lock = None;
         let session = Session::start(&request, false, &app.vault.base, &app.cancel)?;
+        if app.cancel.load(Ordering::SeqCst) {
+            return Err(aether::CANCELLED.into());
+        }
         if session.proxy {
             Proxy::start(&app.vault.base, session.port)?;
         }
@@ -391,6 +397,11 @@ async fn connect(state: State<'_, Shared>, request: Request) -> Result<()> {
                 let _ = Proxy::restore(&app.vault.base);
                 return Err(e);
             }
+        }
+        if app.cancel.load(Ordering::SeqCst) {
+            lan::stop();
+            Proxy::restore(&app.vault.base)?;
+            return Err(aether::CANCELLED.into());
         }
         *lock = Some(session);
         Ok(())
@@ -601,6 +612,7 @@ async fn stats(state: State<'_, Shared>) -> Result<Value> {
                 ));
             }
             let held = session.hold;
+            lan::stop();
             if !held {
                 Proxy::restore(&app.vault.base)?;
                 *lock = None;
@@ -747,57 +759,63 @@ fn measure(
                 custom => custom,
             };
             let url = checked_url(target, true)?;
-            // The common case uses a prepared, isolated route. Only
-            // special/unsupported profiles need a separate cold core.
-            let _permit;
-            let _session;
-            let proxy = if let Some(route) = &lease.route {
-                reqwest::Proxy::all(format!("http://127.0.0.1:{}", route.port))
+            // Keep the 0.3.20 HEAD/warm measurement, using the shared
+            // core for speed. If that path fails before timing out, retry
+            // once through an isolated core (never through the OS proxy
+            // or directly). No retry for a timeout or target HTTP failure.
+            let run = |proxy: reqwest::Proxy| -> std::result::Result<u64, (String, bool)> {
+                let client = reqwest::blocking::Client::builder()
+                    .no_proxy()
+                    .proxy(proxy)
+                    .timeout(timeout)
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .map_err(|e| (e.without_url().to_string(), false))?;
+                let measure = || -> std::result::Result<u64, (String, bool)> {
+                    if cancel.load(Ordering::SeqCst) {
+                        return Err((delay::STOPPED.into(), false));
+                    }
+                    let start = Instant::now();
+                    let response = client.head(url.clone()).send().map_err(|e| {
+                        let retry = !e.is_timeout();
+                        (e.without_url().to_string(), retry)
+                    })?;
+                    if !response.status().is_success() {
+                        // A shared proxy rejecting its local credentials
+                        // is a path failure, not a measured server result.
+                        let retry = response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED;
+                        return Err(("Test target failed".into(), retry));
+                    }
+                    Ok(ms(start))
+                };
+                if s["warm"] == true {
+                    measure()?;
+                }
+                measure()
+            };
+            if let Some(route) = &lease.route {
+                let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{}", route.port))
                     .map_err(err)?
-                    .basic_auth("veloce-probe", &route.password)
-            } else {
-                _permit = manager.legacy_permit(cancel)?;
-                _session = Session::start(&req, true, base, cancel)?;
-                reqwest::Proxy::all(format!("http://127.0.0.1:{}", _session.port)).map_err(err)?
-            };
-            let client = reqwest::blocking::Client::builder()
-                .no_proxy()
-                .proxy(proxy)
-                .timeout(timeout)
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(err)?;
-            /*
-             * Real delay exactly like Android: a HEAD request
-             * through the server. Warm (the default) sends it
-             * twice on the same connection and reports only
-             * the second — one round trip, the unified delay
-             * Hiddify shows — and either request failing fails
-             * the test. Cold reports the single request
-             * including the connect. The shared core only
-             * removes startup overhead; per-profile measurement
-             * semantics and the selected test URL are unchanged.
-             */
-            let measure = || -> Result<u64> {
-                if cancel.load(Ordering::SeqCst) {
-                    return Err(delay::STOPPED.into());
+                    .basic_auth("veloce-probe", &route.password);
+                match run(proxy) {
+                    Ok(value) => return Ok(value),
+                    Err((message, false)) => return Err(message),
+                    Err((_, true)) => {
+                        // A shared route can disappear after preparation or
+                        // be rejected independently by the bundled core.
+                        if cancel.load(Ordering::SeqCst) {
+                            return Err(delay::STOPPED.into());
+                        }
+                    }
                 }
-                let start = Instant::now();
-                let response = client
-                    .head(url.clone())
-                    .send()
-                    .map_err(|e| e.without_url().to_string())?;
-                if !response.status().is_success() {
-                    return Err("Test target failed".into());
-                }
-                Ok(ms(start))
-            };
-            if s["warm"] == true {
-                measure()?;
-                measure()
-            } else {
-                measure()
             }
+            // Per-profile fallback (also used for chained/special
+            // protocols). The permit caps expensive concurrent starts.
+            let _permit = manager.legacy_permit(cancel)?;
+            let session = Session::start(&req, true, base, cancel)?;
+            let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{}", session.port))
+                .map_err(err)?;
+            run(proxy).map_err(|(message, _)| message)
         }
     }
 }

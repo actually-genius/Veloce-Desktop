@@ -242,6 +242,7 @@ function App() {
     reconnectTimer = useRef(0),
     onlineRef = useRef(false),
     busyRef = useRef(false),
+    toggleRef = useRef<(n?: Server, store?: Store, switching?: boolean) => Promise<void>>(async () => {}),
     action = useRef<() => void>(() => {}),
     started = useRef(false);
   onlineRef.current = online;
@@ -364,12 +365,15 @@ function App() {
         .find((n) => n.id === store.selected);
       if (!node) return;
       record(t("Reconnecting to apply settings…"));
-      void toggle(node, store, true);
+      // Always use the current action, not the render captured when
+      // the timer was scheduled (which may still think it is busy).
+      void toggleRef.current(node, store, true);
     }, delay);
   }
   function settings(k: string, v: any) {
-    save({ ...d, settings: { ...s, [k]: v } });
-    if (online && isTunnelSetting(k)) scheduleReconnect();
+    const store = previous.current;
+    save({ ...store, settings: { ...store.settings, [k]: v } });
+    if (onlineRef.current && isTunnelSetting(k)) scheduleReconnect();
   }
   function go(i: number, id?: string) {
     show(i);
@@ -512,7 +516,12 @@ function App() {
           request: chainRequest(n, list, settings),
           batchId,
         });
-    } catch {}
+    } catch (e) {
+      // Keep failure reasons in the existing in-memory event list. Stop
+      // must not report late errors from an already cancelled batch.
+      if (activeTest.current?.batchId === batchId)
+        record(t("Test failed") + " · " + n.name + ": " + String(e));
+    }
     return value;
   }
 
@@ -611,7 +620,9 @@ function App() {
    * Psiphon, or its pencil), never asked here.
    */
   async function toggle(n = current, store = d, switching = false) {
-    if (busy) {
+    // An explicit switch/disconnect supersedes a queued auto-reconnect.
+    window.clearTimeout(reconnectTimer.current);
+    if (busyRef.current) {
       /*
        * Connecting (Aether's gateway scan can take minutes) stays
        * cancellable: the power button remains clickable and flags
@@ -683,6 +694,8 @@ function App() {
       )
     )
       return;
+    // Claim the operation synchronously, before React's next render.
+    busyRef.current = true;
     wait(true);
     connectingType(down ? "" : n?.raw.type || "");
     try {
@@ -714,11 +727,13 @@ function App() {
         record(t("Connection cancelled"));
       } else fail(e);
     } finally {
+      busyRef.current = false;
       wait(false);
       connectingType("");
       cancellingNow(false);
     }
   }
+  toggleRef.current = toggle;
   action.current = () => {
     if (info.ready && !modal) void toggle();
   };
@@ -959,17 +974,22 @@ function App() {
       !online ||
       preview ||
       !exitKey ||
+      busy ||
       testing ||
       homePingKey.current === exitKey
     )
       return;
     const node = list.find((n) => n.id === d.selected);
     if (!node || !delayTestable(node, list)) return;
-    homePingKey.current = exitKey;
-    const timer = window.setTimeout(() => void test([node]), 600);
+    const timer = window.setTimeout(() => {
+      if (!onlineRef.current || busyRef.current || activeTest.current) return;
+      // Do not consume the one automatic ping until it actually starts.
+      homePingKey.current = exitKey;
+      void test([node]);
+    }, 600);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [online, exitKey, testing]);
+  }, [online, exitKey, busy, testing]);
   useEffect(() => {
     if (!online) {
       clearExitLocation();

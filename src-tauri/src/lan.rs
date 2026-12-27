@@ -82,6 +82,7 @@ impl Policy {
 
 pub struct LanShare {
     stop: Arc<AtomicBool>,
+    listener: thread::JoinHandle<()>,
     pub policy: Policy,
     pub upstream: u16,
 }
@@ -104,42 +105,62 @@ pub fn status() -> Value {
         Err(_) => json!({"active": false, "lan": config::lan()}),
     }
 }
+// The listener must be fully closed before rebinding the same port.
+// A loopback wake-up does not work if the listener is bound only to
+// the machine's LAN address. A bounded nonblocking accept loop works
+// for both bind modes, without a network connection during shutdown.
+fn stop_locked(slot: &mut Option<LanShare>) {
+    if let Some(share) = slot.take() {
+        share.stop.store(true, Ordering::SeqCst);
+        let _ = share.listener.join();
+    }
+}
 /// Stop LAN sharing if it is running; safe to call when it is not.
 pub fn stop() {
     if let Ok(mut slot) = SLOT.lock() {
-        if let Some(share) = slot.take() {
-            share.stop.store(true, Ordering::SeqCst);
-            // Wake the accept loop so it notices the stop flag.
-            let _ = TcpStream::connect(("127.0.0.1", share.policy.port));
-        }
+        stop_locked(&mut slot);
     }
 }
 // Throws when the port cannot be bound, so the caller surfaces a
 // clear error instead of claiming sharing is on.
 pub fn start(policy: Policy, upstream: u16) -> Result<Value> {
-    stop();
+    let mut slot = SLOT.lock().map_err(crate::err)?;
+    stop_locked(&mut slot);
     let listener = TcpListener::bind((policy.bind_addr()?.as_str(), policy.port))
         .map_err(|_| format!("LAN port {} is already in use", policy.port))?;
+    listener.set_nonblocking(true).map_err(crate::err)?;
     let stop_flag = Arc::new(AtomicBool::new(false));
     let flag = stop_flag.clone();
     let shared = policy.clone();
-    thread::spawn(move || {
-        for client in listener.incoming() {
-            if flag.load(Ordering::SeqCst) {
-                break;
+    let listener = thread::spawn(move || {
+        while !flag.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((client, _)) => {
+                    // Windows can inherit the nonblocking listener mode.
+                    if client.set_nonblocking(false).is_err() {
+                        continue;
+                    }
+                    if flag.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let policy = shared.clone();
+                    thread::spawn(move || handle(client, &policy, upstream));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(25));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
             }
-            let Ok(client) = client else { continue };
-            let policy = shared.clone();
-            thread::spawn(move || handle(client, &policy, upstream));
         }
     });
-    if let Ok(mut slot) = SLOT.lock() {
-        *slot = Some(LanShare {
-            stop: stop_flag,
-            policy,
-            upstream,
-        });
-    }
+    *slot = Some(LanShare {
+        stop: stop_flag,
+        listener,
+        policy,
+        upstream,
+    });
+    drop(slot);
     Ok(status())
 }
 
@@ -405,6 +426,19 @@ mod tests {
         }
         // Auth off needs no password at all.
         assert!(Policy::parse(&json!({"lanPort":2080,"lanAuth":false})).is_ok());
+    }
+    #[test]
+    fn listener_can_rebind_immediately_after_stop() {
+        let reservation = TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        let mut policy = policy();
+        policy.port = reservation.local_addr().unwrap().port();
+        drop(reservation);
+        start(policy.clone(), 12334).unwrap();
+        // Reconnecting must not race the previous listener for its port.
+        let restarted = start(policy.clone(), 12334);
+        stop();
+        restarted.unwrap();
+        assert!(TcpListener::bind(("0.0.0.0", policy.port)).is_ok());
     }
     #[test]
     fn socks_and_http_auth() {

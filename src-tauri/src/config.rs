@@ -1542,7 +1542,16 @@ pub fn build(
                 json!(format!("{}ms", number(s, "fragmentDelay", 1, 5000)?))
         }
     }
-    let mut out = vec![json!({"type":"direct","tag":"v-direct","domain_resolver":"v-direct-dns"})];
+    // Reuse the proven bootstrap resolver when no dedicated Direct DNS
+    // is requested (and always in probes). The extra resolver and
+    // outbound override exist only when that live feature is enabled.
+    let direct_dns = !probe && s["dnsDirect"] == true;
+    let direct_tag = if direct_dns { "v-direct-dns" } else { "v-bootstrap" };
+    let mut out = vec![if direct_dns {
+        json!({"type":"direct","tag":"v-direct","domain_resolver":direct_tag})
+    } else {
+        json!({"type":"direct","tag":"v-direct"})
+    }];
     if let Some(socks) = selected
         .as_object_mut()
         .and_then(|o| o.remove("__psiphon_socks"))
@@ -1642,19 +1651,20 @@ pub fn build(
     let mut remote = dns(s["dns"].as_str().unwrap_or(""))?;
     // The toggle affects direct destinations only, never the default DNS
     // path. The bootstrap IP is also used to resolve the proxy endpoint.
-    let mut direct = if !probe && s["dnsDirect"] == true {
+    let direct = if direct_dns {
         let address = s["directResolver"].as_str().unwrap_or("").trim();
-        if address.is_empty() {
+        let mut direct = if address.is_empty() {
             dns(s["dns"].as_str().unwrap_or(""))?
         } else if address == "local" {
             json!({"type":"local"})
         } else {
             dns(address)?
-        }
+        };
+        direct["tag"] = json!(direct_tag);
+        Some(direct)
     } else {
-        json!({"type":"udp","server":bootstrap.to_string()})
+        None
     };
-    direct["tag"] = json!("v-direct-dns");
     if let Some(list) = wg_dns {
         let servers = list
             .as_array()
@@ -1681,8 +1691,12 @@ pub fn build(
     let mut servers = vec![
         json!({"type":"udp","tag":"v-bootstrap","server":bootstrap.to_string()}),
         remote,
-        direct,
     ];
+    // Leave remote DNS on the tested tunnel even when Direct DNS is
+    // enabled. Do not add a redundant bootstrap DNS server otherwise.
+    if let Some(direct) = direct {
+        servers.push(direct);
+    }
     for (key, target) in [
         ("outbounds", &mut out),
         ("endpoints", &mut ep),
@@ -1855,7 +1869,7 @@ pub fn build(
             if rule["action"] == "reject" {
                 dr.push(query);
             } else if rule["outbound"] == "v-direct" {
-                query["server"] = json!("v-direct-dns");
+                query["server"] = json!(direct_tag);
                 dr.push(query);
             } else {
                 if fake {
@@ -1886,7 +1900,7 @@ pub fn build(
                     let tag = format!("{name}-{region}");
                     if name == "geosite" {
                         dr.push(
-                            json!({"domain_suffix":[format!(".{region}")],"server":"v-direct-dns"}),
+                            json!({"domain_suffix":[format!(".{region}")],"server":direct_tag}),
                         );
                         rules.push(
                             json!({"domain_suffix":[format!(".{region}")],"outbound":"v-direct"}),
@@ -1896,7 +1910,7 @@ pub fn build(
                         if matches!(region, "af" | "br" | "tr" | "id") {
                             continue;
                         }
-                        dr.push(json!({"rule_set":tag,"server":"v-direct-dns"}));
+                        dr.push(json!({"rule_set":tag,"server":direct_tag}));
                     } else {
                         rules.push(json!({"action":"resolve","server":"v-dns"}))
                     }
@@ -1955,7 +1969,7 @@ pub fn build(
         // Keep the Aether process rule first so its gateway traffic
         // is never rejected by the IP-version guard either.
         let at = usize::from(tun && (child_process || tor_process))
-            + usize::from(psiphon_mode == "after-server" || chain_inbound);
+            + usize::from(matches!(psiphon_mode.as_str(), "after-server" | "after-tor") || chain_inbound);
         cfg["route"]["rules"].as_array_mut().unwrap().insert(
             at,
             json!({"ip_version":if s["strategy"]=="ipv4_only" {6}else{4},"action":"reject"}),
@@ -2013,7 +2027,10 @@ mod tests {
         assert_eq!(cfg["dns"]["final"], "v-dns");
         r.settings["dnsDirect"] = json!(false);
         let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
-        assert_eq!(cfg["dns"]["servers"][2]["server"], "1.1.1.1");
+        assert!(cfg["dns"]["servers"]
+            .as_array().unwrap().iter().all(|server| server["tag"] != "v-direct-dns"));
+        assert_eq!(cfg["outbounds"][0], json!({"type":"direct","tag":"v-direct"}));
+        assert_eq!(cfg["dns"]["rules"][0]["server"], "v-bootstrap");
         assert_eq!(cfg["dns"]["servers"][1]["detour"], "v-selected");
         r.settings["mode"] = json!("proxy");
         let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
@@ -2384,6 +2401,17 @@ mod tests {
         assert_eq!(cfg["inbounds"].as_array().unwrap().len(), 1);
         assert_eq!(cfg["inbounds"][0]["listen"], "127.0.0.1");
         assert_eq!(cfg["route"]["rule_set"], json!([]));
+        assert_eq!(cfg["outbounds"][0], json!({"type":"direct","tag":"v-direct"}));
+        assert_eq!(cfg["dns"]["servers"].as_array().unwrap().len(), 2);
+        assert_eq!(cfg["dns"]["servers"][0]["tag"], "v-bootstrap");
+        assert_eq!(cfg["dns"]["servers"][1]["tag"], "v-dns");
+        assert_eq!(cfg["dns"]["servers"][1]["detour"], "v-selected");
+        // Even a broken live-only direct DNS input cannot break a probe.
+        r.settings["dnsDirect"] = json!(true);
+        r.settings["directResolver"] = json!("invalid direct DNS");
+        let probe = build(&r, Path::new("resources"), 2345, 3456, "secret", true).unwrap();
+        assert_eq!(probe["dns"]["servers"], cfg["dns"]["servers"]);
+        r.settings["directResolver"] = json!("local");
         // Sharing is a main-process forwarder now: even a live
         // build never binds a LAN inbound in the core config.
         let live = build(&r, Path::new("resources"), 2345, 3456, "secret", false).unwrap();
