@@ -4,7 +4,7 @@ All notable changes to Veloce Desktop are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.27] - 2026-12-27
 
 ### Fixed
 - OpenVPN .ovpn import no longer rejects provider files whose
@@ -14,7 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
   `ncp-ciphers` list is imported as `data_ciphers` instead of being
   silently dropped.
 
-## [0.3.26] - 2026-12-27 (local repair, not published)
+## [0.3.26] - 2026-12-27
 
 ### Fixed
 - Keep the ordinary delay-test configuration close to 0.3.20: the
