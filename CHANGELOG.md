@@ -4,6 +4,20 @@ All notable changes to Veloce Desktop are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.29] - 2026-12-28
+
+### Fixed
+- **Edit form keeps the config's own name**: opening the pencil
+  edit of an Aether, Psiphon or Tor profile that lives in a
+  subscription or local group filled the Name field with the
+  subscription/group name instead of the config's saved name, so
+  saving renamed the config. Every edit form (Aether, Psiphon,
+  Tor, Manual and VPN, for all protocols/endpoints and imported
+  configs) now starts from the config's own name; the id,
+  selection, favorite and subscription assignment are preserved,
+  and a local subscription keeps its own name when one of its
+  configs is edited, even when it holds a single config.
+
 ## [0.3.28] - 2026-12-27
 
 ### Fixed

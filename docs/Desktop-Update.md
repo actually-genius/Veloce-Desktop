@@ -1,9 +1,14 @@
-# Desktop update — 0.3.28
+# Desktop update — 0.3.29
 
 Base: frank-vpl/Veloce-Desktop, main commit
 `10f57ddbcdae19b854535bdb266338128e028e30`.
 
 ## Changes
+
+- Edit forms (Aether, Psiphon, Tor, Manual, VPN) start the Name
+  field from the config's own saved name, never the subscription
+  or local-group name; a local subscription keeps its own name
+  when one of its configs is edited.
 
 - Tor ↔ Psiphon chain modes in both profile forms (Psiphon after
   Tor, Tor after Psiphon, plus Aether after Tor in the Tor form),

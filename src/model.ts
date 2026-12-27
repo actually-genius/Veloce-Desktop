@@ -781,6 +781,32 @@ export function selectedSourceId(data: Store): string {
       ?.id || ""
   );
 }
+/*
+ * The name an edit form starts with: always the config's own saved
+ * name, never the subscription/local-group name that holds it.
+ * The source name is only for editing a whole subscription/profile
+ * (no single config); opening an edit form must not rename the
+ * config by itself. Regression: Aether/Psiphon/Tor edits used to
+ * start from source.name, so the Name field showed the group name
+ * and saving renamed the config to it.
+ */
+export function initialEditName(
+  node: Server | undefined,
+  source: Source | undefined,
+): string {
+  return node?.name ?? source?.name ?? "";
+}
+/*
+ * The source name after saving one edited config: a local
+ * subscription (even with a single config) and any multi-config
+ * source keep their own name; only a standalone single-config
+ * profile mirrors its config's name.
+ */
+export function editedSourceName(source: Source, configName: string): string {
+  return source.local || source.nodes.length > 1
+    ? source.name
+    : configName;
+}
 /** Flatten a parsed config's outbounds/endpoints into server rows. */
 export function unpack(cfg: Obj, sourceId: string): Server[] {
   const out: Obj[] = cfg.outbounds || [],

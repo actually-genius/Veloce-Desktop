@@ -186,7 +186,10 @@ Every server row has a pencil button. It opens the full form for that
 protocol — VLESS, WireGuard, OpenConnect, Aether and everything else —
 prefilled with the current settings. Saving replaces the server in place:
 its selection, favorite star and profile/local-subscription/subscription
-assignment are preserved. Editing a server that came from a subscription
+assignment are preserved. The Name field always starts from the
+config's own saved name, never the subscription or local-group name,
+and a local subscription keeps its own name when one of its configs
+is edited. Editing a server that came from a subscription
 lasts until the next refresh replaces it. The edit dialog also has a
 **Delete config** button: after a confirmation it removes that config
 (and its profile too when it was the only one); the config behind the

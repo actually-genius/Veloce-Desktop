@@ -78,6 +78,8 @@ import {
   type CustomRule,
   lanError,
   lanLink,
+  initialEditName,
+  editedSourceName,
 } from "./model";
 import { alpnPresets, parseAlpn, headerNames, headerRows, headerObject, flattenManual, rebuildManual, type HeaderRow } from "./manual-fields";
 import protocolData from "./protocols.json";
@@ -1627,7 +1629,10 @@ export function Import({
               : preset || "",
   );
   const [name, setName] = useState(
-    editingNode ? editingNode.name : source?.name || "",
+    initialEditName(
+      editingAether || editingPsiphon || editingTor || editingNode,
+      source,
+    ),
   );
   const [url, setURL] = useState(source?.url || link || "");
   const [text, setText] = useState(
@@ -1826,7 +1831,7 @@ export function Import({
           submit(
             {
               ...source,
-              name: source.nodes.length === 1 ? raw.tag : source.name,
+              name: editedSourceName(source, raw.tag),
               nodes: source.nodes.map((n) =>
                 n.id === editingTor.id ? { ...nodes[0], id: editingTor.id } : n,
               ),
@@ -1872,7 +1877,7 @@ export function Import({
           submit(
             {
               ...source,
-              name: source.nodes.length === 1 ? raw.tag : source.name,
+              name: editedSourceName(source, raw.tag),
               nodes: source.nodes.map((n) =>
                 n.id === editingPsiphon.id
                   ? { ...nodes[0], id: editingPsiphon.id }
@@ -1899,7 +1904,7 @@ export function Import({
           submit(
             {
               ...source,
-              name: source.nodes.length === 1 ? raw.tag : source.name,
+              name: editedSourceName(source, raw.tag),
               nodes: source.nodes.map((n) =>
                 n.id === editingAether.id
                   ? { ...nodes[0], id: editingAether.id }

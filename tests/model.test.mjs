@@ -7,6 +7,8 @@ import {
   replaceSource,
   normalizeStoredNames,
   selectedSourceId,
+  initialEditName,
+  editedSourceName,
   clock,
   flag,
   bytes,
@@ -186,6 +188,32 @@ test("server list opens on the selected config's subscription", () => {
   // No selection (or a stale one) falls back to all profiles.
   assert.equal(selectedSourceId({ ...store, selected: "" }), "");
   assert.equal(selectedSourceId({ ...store, selected: "gone" }), "");
+});
+test("edit form starts with the config name, not the subscription name", () => {
+  const node = (id, name) => ({ id, name, raw: { type: "aether" }, endpoint: false, deps: {} });
+  const local = {
+    id: "loc",
+    name: "My Group",
+    url: "",
+    local: true,
+    updated: 1,
+    nodes: [node("a1", "My Aether"), node("v1", "Other")],
+  };
+  // Aether/Psiphon/Tor/manual/VPN edits all start from the saved
+  // config name; the group name must never appear in the field.
+  assert.equal(initialEditName(local.nodes[0], local), "My Aether");
+  // Editing a whole subscription/profile (no single config) still
+  // starts from the source name, and adding starts empty.
+  assert.equal(initialEditName(undefined, local), "My Group");
+  assert.equal(initialEditName(undefined, undefined), "");
+  // Saving one config keeps a local subscription's name even when
+  // it holds a single config, and keeps any multi-config source
+  // name; only a standalone single-config profile mirrors it.
+  const soloLocal = { ...local, nodes: [local.nodes[0]] };
+  assert.equal(editedSourceName(soloLocal, "Renamed"), "My Group");
+  assert.equal(editedSourceName(local, "Renamed"), "My Group");
+  const standalone = { ...soloLocal, local: undefined, name: "My Aether" };
+  assert.equal(editedSourceName(standalone, "Renamed"), "Renamed");
 });
 test("refresh never silently switches to another node", () => {
   const next = replaceSource(
