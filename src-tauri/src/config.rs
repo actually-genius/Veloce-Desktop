@@ -1546,7 +1546,11 @@ pub fn build(
     // is requested (and always in probes). The extra resolver and
     // outbound override exist only when that live feature is enabled.
     let direct_dns = !probe && s["dnsDirect"] == true;
-    let direct_tag = if direct_dns { "v-direct-dns" } else { "v-bootstrap" };
+    let direct_tag = if direct_dns {
+        "v-direct-dns"
+    } else {
+        "v-bootstrap"
+    };
     let mut out = vec![if direct_dns {
         json!({"type":"direct","tag":"v-direct","domain_resolver":direct_tag})
     } else {
@@ -1969,7 +1973,9 @@ pub fn build(
         // Keep the Aether process rule first so its gateway traffic
         // is never rejected by the IP-version guard either.
         let at = usize::from(tun && (child_process || tor_process))
-            + usize::from(matches!(psiphon_mode.as_str(), "after-server" | "after-tor") || chain_inbound);
+            + usize::from(
+                matches!(psiphon_mode.as_str(), "after-server" | "after-tor") || chain_inbound,
+            );
         cfg["route"]["rules"].as_array_mut().unwrap().insert(
             at,
             json!({"ip_version":if s["strategy"]=="ipv4_only" {6}else{4},"action":"reject"}),
@@ -2028,8 +2034,14 @@ mod tests {
         r.settings["dnsDirect"] = json!(false);
         let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", false).unwrap();
         assert!(cfg["dns"]["servers"]
-            .as_array().unwrap().iter().all(|server| server["tag"] != "v-direct-dns"));
-        assert_eq!(cfg["outbounds"][0], json!({"type":"direct","tag":"v-direct"}));
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|server| server["tag"] != "v-direct-dns"));
+        assert_eq!(
+            cfg["outbounds"][0],
+            json!({"type":"direct","tag":"v-direct"})
+        );
         assert_eq!(cfg["dns"]["rules"][0]["server"], "v-bootstrap");
         assert_eq!(cfg["dns"]["servers"][1]["detour"], "v-selected");
         r.settings["mode"] = json!("proxy");
@@ -2401,7 +2413,10 @@ mod tests {
         assert_eq!(cfg["inbounds"].as_array().unwrap().len(), 1);
         assert_eq!(cfg["inbounds"][0]["listen"], "127.0.0.1");
         assert_eq!(cfg["route"]["rule_set"], json!([]));
-        assert_eq!(cfg["outbounds"][0], json!({"type":"direct","tag":"v-direct"}));
+        assert_eq!(
+            cfg["outbounds"][0],
+            json!({"type":"direct","tag":"v-direct"})
+        );
         assert_eq!(cfg["dns"]["servers"].as_array().unwrap().len(), 2);
         assert_eq!(cfg["dns"]["servers"][0]["tag"], "v-bootstrap");
         assert_eq!(cfg["dns"]["servers"][1]["tag"], "v-dns");

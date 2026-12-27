@@ -783,7 +783,8 @@ fn measure(
                     if !response.status().is_success() {
                         // A shared proxy rejecting its local credentials
                         // is a path failure, not a measured server result.
-                        let retry = response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED;
+                        let retry =
+                            response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED;
                         return Err(("Test target failed".into(), retry));
                     }
                     Ok(ms(start))
@@ -813,8 +814,8 @@ fn measure(
             // protocols). The permit caps expensive concurrent starts.
             let _permit = manager.legacy_permit(cancel)?;
             let session = Session::start(&req, true, base, cancel)?;
-            let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{}", session.port))
-                .map_err(err)?;
+            let proxy =
+                reqwest::Proxy::all(format!("http://127.0.0.1:{}", session.port)).map_err(err)?;
             run(proxy).map_err(|(message, _)| message)
         }
     }
