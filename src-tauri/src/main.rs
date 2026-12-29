@@ -459,9 +459,10 @@ fn apply_dock_icon(app: &tauri::AppHandle, mode: &str) {
 #[cfg(target_os = "linux")]
 fn apply_linux_window_icon(window: &tauri::WebviewWindow, rgba: Vec<u8>, width: u32, height: u32) {
     let window = window.clone();
+    let main_window = window.clone();
     let _ = window.run_on_main_thread(move || {
         use gtk::prelude::GtkWindowExt;
-        let Ok(gtk_window) = window.gtk_window() else {
+        let Ok(gtk_window) = main_window.gtk_window() else {
             return;
         };
         let pixbuf = gdk_pixbuf::Pixbuf::from_mut_slice(
