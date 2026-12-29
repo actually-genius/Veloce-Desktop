@@ -336,8 +336,28 @@ fn tray_labels(items: State<'_, TrayItems>, open: String, toggle: String, exit: 
  * Status icon variants: the app icon with a colored dot in the
  * corner — green for VPN (TUN), sky for System Proxy, violet for
  * Proxy — so the connection state and mode are visible at a glance
- * in the notification area / menu bar and on the taskbar.
+ * in the notification area / menu bar and on the taskbar / Dock.
+ *
+ * The tray and the plain window icon are not enough on their own:
+ * Windows keeps showing the executable icon on the taskbar button,
+ * macOS keeps the bundle icon in the Dock, and Linux shells may
+ * ignore a runtime window icon. Each platform surface is therefore
+ * updated explicitly below, and the current state is remembered so
+ * it can be reapplied when the window is shown again.
  */
+#[derive(Clone)]
+struct StatusIconState {
+    mode: String,
+    tooltip: String,
+}
+impl Default for StatusIconState {
+    fn default() -> Self {
+        Self {
+            mode: "off".into(),
+            tooltip: "Veloce".into(),
+        }
+    }
+}
 fn status_icon_bytes(mode: &str) -> Option<&'static [u8]> {
     // Raw 128x128 RGBA (the app icon plus the mode dot), embedded
     // so no PNG decoder feature is needed.
@@ -348,9 +368,122 @@ fn status_icon_bytes(mode: &str) -> Option<&'static [u8]> {
         _ => None,
     }
 }
-#[tauri::command]
-fn status_icon(app: tauri::AppHandle, mode: String, tooltip: String) {
-    let icon = match status_icon_bytes(&mode) {
+fn status_dot_color(mode: &str) -> Option<[u8; 3]> {
+    match mode {
+        "tun" => Some([34, 197, 94]),
+        "system" => Some([56, 189, 248]),
+        "proxy" => Some([167, 139, 250]),
+        _ => None,
+    }
+}
+/*
+ * The Windows taskbar overlay is a small badge of its own, drawn in
+ * the bottom-right of the button: a mode-colored disc with a white
+ * ring so it stays readable over the dark app icon. `None` clears
+ * the overlay when disconnected.
+ */
+fn status_overlay_icon(mode: &str) -> Option<tauri::image::Image<'static>> {
+    let color = status_dot_color(mode)?;
+    const SIZE: i32 = 32;
+    let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = x - 15;
+            let dy = y - 15;
+            let dist2 = dx * dx + dy * dy;
+            let pixel = if dist2 <= 11 * 11 {
+                [color[0], color[1], color[2], 255]
+            } else if dist2 <= 14 * 14 {
+                [255, 255, 255, 255]
+            } else {
+                continue;
+            };
+            let offset = ((y * SIZE + x) * 4) as usize;
+            rgba[offset..offset + 4].copy_from_slice(&pixel);
+        }
+    }
+    Some(tauri::image::Image::new_owned(
+        rgba,
+        SIZE as u32,
+        SIZE as u32,
+    ))
+}
+#[cfg(target_os = "macos")]
+fn apply_dock_icon(app: &tauri::AppHandle, mode: &str) {
+    let mode = mode.to_owned();
+    let _ = app.run_on_main_thread(move || {
+        use objc2::{AllocAnyThread, MainThreadMarker};
+        use objc2_app_kit::{NSApplication, NSBitmapImageRep, NSDeviceRGBColorSpace, NSImage};
+        use objc2_foundation::NSSize;
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let image = status_icon_bytes(&mode).and_then(|bytes| {
+            // SAFETY: null planes make the representation allocate its
+            // own 128x128 RGBA buffer, filled below with exactly the
+            // embedded bytes before the image is handed to AppKit.
+            let rep = unsafe {
+                NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+                    NSBitmapImageRep::alloc(),
+                    std::ptr::null_mut(),
+                    128,
+                    128,
+                    8,
+                    4,
+                    true,
+                    false,
+                    NSDeviceRGBColorSpace,
+                    128 * 4,
+                    32,
+                )
+            }?;
+            // SAFETY: reading the representation's own pixel buffer.
+            let data = unsafe { rep.bitmapData() };
+            if data.is_null() {
+                return None;
+            }
+            // SAFETY: the representation owns 128*128*4 writable bytes.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len()) };
+            let image = NSImage::initWithSize(NSImage::alloc(), NSSize::new(128.0, 128.0));
+            image.addRepresentation(&rep);
+            Some(image)
+        });
+        // `None` (disconnected) restores the bundle's own Dock icon.
+        // SAFETY: on the main thread, with a valid image or nil.
+        unsafe {
+            NSApplication::sharedApplication(mtm)
+                .setApplicationIconImage(image.as_deref())
+        };
+    });
+}
+#[cfg(target_os = "linux")]
+fn apply_linux_window_icon(window: &tauri::WebviewWindow, rgba: Vec<u8>, width: u32, height: u32) {
+    let window = window.clone();
+    let main_window = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        use gtk::prelude::GtkWindowExt;
+        let Ok(gtk_window) = main_window.gtk_window() else {
+            return;
+        };
+        let pixbuf = gdk_pixbuf::Pixbuf::from_mut_slice(
+            rgba,
+            gdk_pixbuf::Colorspace::Rgb,
+            true,
+            8,
+            width as i32,
+            height as i32,
+            (width * 4) as i32,
+        );
+        // X11 taskbars read the GTK icon list. Wayland shells usually
+        // resolve the dock icon from the .desktop file and may ignore
+        // this runtime icon; that limitation is documented rather
+        // than worked around by mutating installed desktop files.
+        gtk_window.set_icon_list(&[pixbuf]);
+        gtk_window.set_icon_name(None);
+    });
+}
+fn apply_status_icon(app: &tauri::AppHandle, mode: &str, tooltip: &str) {
+    let icon = match status_icon_bytes(mode) {
         Some(bytes) => tauri::image::Image::new_owned(bytes.to_vec(), 128, 128),
         // Disconnected (or unknown): back to the plain app icon.
         None => match app.default_window_icon() {
@@ -360,10 +493,107 @@ fn status_icon(app: tauri::AppHandle, mode: String, tooltip: String) {
     };
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_icon(Some(icon.clone()));
-        let _ = tray.set_tooltip(Some(tooltip));
+        let _ = tray.set_tooltip(Some(tooltip.to_owned()));
     }
     if let Some(window) = app.get_webview_window("main") {
+        #[cfg(target_os = "linux")]
+        apply_linux_window_icon(&window, icon.rgba().to_vec(), icon.width(), icon.height());
         let _ = window.set_icon(icon);
+        #[cfg(target_os = "windows")]
+        {
+            // The taskbar button keeps the executable icon, so the
+            // mode dot has to ride on it as an overlay badge.
+            let _ = window.set_overlay_icon(status_overlay_icon(mode));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    apply_dock_icon(app, mode);
+}
+fn reapply_status_icon(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<Mutex<StatusIconState>>() {
+        let state = state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        apply_status_icon(app, &state.mode, &state.tooltip);
+    }
+}
+#[tauri::command]
+fn status_icon(app: tauri::AppHandle, mode: String, tooltip: String) {
+    if let Some(state) = app.try_state::<Mutex<StatusIconState>>() {
+        let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
+        state.mode.clone_from(&mode);
+        state.tooltip.clone_from(&tooltip);
+    }
+    apply_status_icon(&app, &mode, &tooltip);
+}
+/*
+ * Windows forgets a taskbar overlay when Explorer recreates the
+ * button (window shown after hiding to the tray, Explorer restart)
+ * and broadcasts the registered TaskbarButtonCreated message.
+ * Subclass the main window once and reapply the remembered status
+ * on that message; showing/focusing the window also reapplies it.
+ */
+#[cfg(target_os = "windows")]
+mod taskbar_overlay {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        UI::{
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::{RegisterWindowMessageW, WM_NCDESTROY},
+        },
+    };
+    const SUBCLASS_ID: usize = 0x5645_4c4f; // "VELO"
+    static BUTTON_CREATED: AtomicU32 = AtomicU32::new(0);
+    static APP: std::sync::Mutex<Option<tauri::AppHandle>> = std::sync::Mutex::new(None);
+    fn button_created_message() -> u32 {
+        let existing = BUTTON_CREATED.load(Ordering::SeqCst);
+        if existing != 0 {
+            return existing;
+        }
+        let name: Vec<u16> = "TaskbarButtonCreated\0".encode_utf16().collect();
+        // SAFETY: a constant, NUL-terminated wide string.
+        let message = unsafe { RegisterWindowMessageW(name.as_ptr()) };
+        BUTTON_CREATED.store(message, Ordering::SeqCst);
+        message
+    }
+    unsafe extern "system" fn subclass_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _subclass_id: usize,
+        _ref_data: usize,
+    ) -> LRESULT {
+        if msg == WM_NCDESTROY {
+            // SAFETY: removing our own subclass before destruction.
+            unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID) };
+        } else if msg != 0 && msg == BUTTON_CREATED.load(Ordering::SeqCst) {
+            let app = APP
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone();
+            if let Some(app) = app {
+                super::reapply_status_icon(&app);
+            }
+        }
+        // SAFETY: forwarding to the next handler in the chain.
+        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+    }
+    pub fn install(app: &tauri::AppHandle) {
+        use tauri::Manager;
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        let Ok(hwnd) = window.hwnd() else {
+            return;
+        };
+        *APP.lock().unwrap_or_else(|error| error.into_inner()) = Some(app.clone());
+        button_created_message();
+        // SAFETY: the main window handle from Tauri; the subclass is
+        // removed again on WM_NCDESTROY.
+        unsafe { SetWindowSubclass(hwnd.0 as HWND, Some(subclass_proc), SUBCLASS_ID, 0) };
     }
 }
 /// Disconnect, cancelling a connection attempt still in flight.
@@ -880,6 +1110,9 @@ fn show(app: &tauri::AppHandle) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        // Showing recreates the Windows taskbar button, which drops
+        // the overlay badge; put the remembered status back.
+        reapply_status_icon(app);
     }
 }
 /// Application entry: worker dispatch first, then the Tauri app.
@@ -925,6 +1158,9 @@ fn main() {
                 .item(&items.quit)
                 .build()?;
             app.manage(items);
+            app.manage(Mutex::new(StatusIconState::default()));
+            #[cfg(target_os = "windows")]
+            taskbar_overlay::install(app.handle());
             let _tray = TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("Veloce")
@@ -960,6 +1196,9 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+            }
+            if matches!(event, tauri::WindowEvent::Focused(true)) {
+                reapply_status_icon(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1076,6 +1315,25 @@ fn status_icons_exist_per_mode() {
     }
     assert!(status_icon_bytes("off").is_none());
     assert!(status_icon_bytes("bogus").is_none());
+    // The Windows taskbar overlay carries the same mode colors and
+    // is cleared (None) while disconnected.
+    for (mode, expected) in [
+        ("tun", [34, 197, 94]),
+        ("system", [56, 189, 248]),
+        ("proxy", [167, 139, 250]),
+    ] {
+        assert_eq!(status_dot_color(mode), Some(expected));
+        let overlay = status_overlay_icon(mode).unwrap();
+        assert_eq!((overlay.width(), overlay.height()), (32, 32));
+        let center = ((15 * 32) + 15) * 4;
+        assert_eq!(&overlay.rgba()[center..center + 3], &expected);
+        assert_eq!(overlay.rgba()[center + 3], 255);
+        // Corners stay transparent so only the disc shows.
+        assert_eq!(overlay.rgba()[3], 0);
+    }
+    assert!(status_dot_color("off").is_none());
+    assert!(status_overlay_icon("off").is_none());
+    assert!(status_overlay_icon("bogus").is_none());
 }
 
 #[test]

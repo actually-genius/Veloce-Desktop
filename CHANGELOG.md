@@ -4,6 +4,24 @@ All notable changes to Veloce Desktop are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.30] - 2026-12-29
+
+### Fixed
+- **Session traffic totals no longer count local chain hops**: in
+  chain modes where Aether or Psiphon is the exit hop, the child
+  core's dials through the internal `v-chain-in` inbound were added
+  to Received and Sent on top of the same user traffic, roughly
+  doubling both figures. The internal connection counters are now
+  excluded for the whole session, including after they close, while
+  ordinary user connections are unchanged.
+- **Taskbar / Dock status dot now follows the connection**: the
+  colored mode dot already shown in the tray/menu bar is also applied
+  to the Windows taskbar button as an overlay badge (reapplied after
+  the window is shown again or Explorer restarts), to the macOS Dock
+  icon, and to the Linux GTK window icon list, and cleared on
+  disconnect. Wayland shells that take the dock icon from the
+  `.desktop` file may still show the plain icon there.
+
 ## [0.3.29] - 2026-12-28
 
 ### Fixed

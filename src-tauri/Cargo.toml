@@ -1,6 +1,6 @@
 [package]
 name = "veloce"
-version = "0.3.29"
+version = "0.3.30"
 description = "Veloce desktop client powered by Hiddify and Aether cores"
 authors = ["Hossein Pira"]
 license = "GPL-3.0-only"
@@ -37,6 +37,27 @@ base64 = "0.22"
 libc = "0.2"
 url = "2"
 semver = "1"
+[target.'cfg(target_os = "linux")'.dependencies]
+gdk-pixbuf = "0.22"
+gtk = "0.19"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSApplication",
+  "NSBitmapImageRep",
+  "NSGraphics",
+  "NSImage",
+  "NSImageRep",
+  "NSResponder",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSGeometry",
+  "objc2-core-foundation",
+] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "0.10"
 windows-sys = { version = "0.59", features = [
