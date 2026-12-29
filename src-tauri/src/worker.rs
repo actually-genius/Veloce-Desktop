@@ -14,7 +14,7 @@ use rand::Rng;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     env,
     ffi::{c_char, CStr, CString},
     io::{Read, Write},
@@ -917,6 +917,82 @@ fn elevate(exe: &Path, port: &str, key: &str) -> Result<Option<Child>> {
 fn elevate(exe: &Path, port: &str, key: &str) -> Result<Option<Child>> {
     Command::new("/usr/bin/osascript").args(["-e","on run argv","-e","do shell script (quoted form of (item 1 of argv) & \" --helper \" & item 2 of argv & \" \" & item 3 of argv) with administrator privileges","-e","end run"]).arg(exe).args([port,key]).spawn().map(Some).map_err(err)
 }
+
+/*
+ * Clash API totals include every routed connection, including the
+ * child core's own dials through the internal v-chain-in inbound in
+ * chain modes where Aether/Psiphon is the exit hop. Those bytes are
+ * the same user traffic already counted on the v-in/v-tun
+ * connection, so keep the last cumulative counters for each internal
+ * connection and subtract them. The API lists only active
+ * connections while its totals retain closed ones, hence entries are
+ * retained for the whole session after an internal connection closes.
+ */
+#[derive(Default)]
+struct TrafficTotals {
+    internal: HashMap<String, (u64, u64)>,
+    displayed_down: u64,
+    displayed_up: u64,
+}
+impl TrafficTotals {
+    fn adjust(&mut self, response: &Value) -> Option<(u64, u64)> {
+        let total_down = response["downloadTotal"].as_u64()?;
+        let total_up = response["uploadTotal"].as_u64()?;
+        if let Some(connections) = response["connections"].as_array() {
+            for connection in connections {
+                let Some(inbound) = connection["metadata"]["type"].as_str() else {
+                    continue;
+                };
+                if inbound != "v-chain-in" && !inbound.ends_with("/v-chain-in") {
+                    continue;
+                }
+                let Some(id) = internal_connection_id(connection) else {
+                    continue;
+                };
+                let entry = self.internal.entry(id).or_insert((0, 0));
+                if let Some(download) = connection["download"].as_u64() {
+                    entry.0 = entry.0.max(download);
+                }
+                if let Some(upload) = connection["upload"].as_u64() {
+                    entry.1 = entry.1.max(upload);
+                }
+            }
+        }
+        let (excluded_down, excluded_up) = self.internal.values().fold((0u64, 0u64), |sum, bytes| {
+            (
+                sum.0.saturating_add(bytes.0),
+                sum.1.saturating_add(bytes.1),
+            )
+        });
+        self.displayed_down = self
+            .displayed_down
+            .max(total_down.saturating_sub(excluded_down));
+        self.displayed_up = self
+            .displayed_up
+            .max(total_up.saturating_sub(excluded_up));
+        Some((self.displayed_down, self.displayed_up))
+    }
+}
+fn internal_connection_id(connection: &Value) -> Option<String> {
+    if let Some(id) = connection["id"].as_str().filter(|id| !id.is_empty()) {
+        return Some(id.to_owned());
+    }
+    // The bundled core always sends an id; this fallback only keeps a
+    // malformed-but-identifiable snapshot from losing the exclusion
+    // when the connection later disappears from the active list.
+    let metadata = &connection["metadata"];
+    let parts = [
+        connection["start"].as_str()?,
+        metadata["sourceIP"].as_str()?,
+        metadata["sourcePort"].as_str()?,
+        metadata["destinationIP"].as_str()?,
+        metadata["destinationPort"].as_str()?,
+    ];
+    if parts.iter().any(|part| part.is_empty()) {
+        return None;
+    }
+    Some(parts.join("\0"))
+}
 pub struct Session {
     // One-shot supervisor connection for non-TUN sessions; TUN sessions use
     // the persistent elevated helper instead.
@@ -936,6 +1012,7 @@ pub struct Session {
      * (and therefore kill) it with the session.
      */
     aether: Option<crate::aether::Aether>,
+    traffic: Mutex<TrafficTotals>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -1087,6 +1164,7 @@ impl Session {
             hold: false,
             proxy: false,
             aether: None,
+            traffic: Mutex::new(TrafficTotals::default()),
         };
         // One readiness check for the entire group, not a blocking stats
         // request and a separate process startup for every server.
@@ -1356,6 +1434,7 @@ impl Session {
             // and Proxy (local mixed inbound only) do not.
             proxy: !tun && !proxy_mode && !probe,
             aether,
+            traffic: Mutex::new(TrafficTotals::default()),
         };
         while session.started.elapsed() < Duration::from_secs(15) {
             if cancel.load(Ordering::SeqCst) {
@@ -1483,8 +1562,13 @@ impl Session {
             .ok()?
             .json::<Value>()
             .ok()?;
+        let (down, up) = self
+            .traffic
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .adjust(&resp)?;
         Some(
-            json!({"down":resp["downloadTotal"].as_u64()?,"up":resp["uploadTotal"].as_u64()?,"seconds":self.started.elapsed().as_secs(),"active":true}),
+            json!({"down":down,"up":up,"seconds":self.started.elapsed().as_secs(),"active":true}),
         )
     }
 }
@@ -1531,4 +1615,66 @@ fn ansi_colours_are_stripped_from_core_logs() {
 fn cli_output() {
     assert!(parse_output(b"Convert using singbox\n{\"outbounds\":[]}\n").is_ok());
     assert!(parse_output(b"invalid").is_err());
+}
+#[test]
+fn traffic_totals_without_internal_connections_are_unchanged() {
+    let mut totals = TrafficTotals::default();
+    let response = json!({
+        "downloadTotal": 1_000,
+        "uploadTotal": 200,
+        "connections": [
+            {"id":"user-1","metadata":{"type":"mixed/v-in"},"download":700,"upload":100},
+            {"id":"user-2","metadata":{"type":"tun/v-tun"},"download":300,"upload":100}
+        ]
+    });
+    assert_eq!(totals.adjust(&response), Some((1_000, 200)));
+    // A repeated poll must not subtract anything twice.
+    assert_eq!(totals.adjust(&response), Some((1_000, 200)));
+}
+#[test]
+fn traffic_totals_exclude_active_and_closed_chain_connections() {
+    let mut totals = TrafficTotals::default();
+    let active = json!({
+        "downloadTotal": 2_100,
+        "uploadTotal": 420,
+        "connections": [
+            {"id":"user","metadata":{"type":"tun/v-tun"},"download":1_000,"upload":200},
+            {"id":"chain-1","metadata":{"type":"mixed/v-chain-in"},"download":1_000,"upload":200},
+            {"id":"chain-2","metadata":{"type":"mixed/v-chain-in"},"download":100,"upload":20}
+        ]
+    });
+    assert_eq!(totals.adjust(&active), Some((1_000, 200)));
+    assert_eq!(totals.adjust(&active), Some((1_000, 200)));
+
+    // Totals retain closed connections even though the active list no
+    // longer does; the last internal counters stay excluded while new
+    // user traffic continues to accumulate.
+    let closed = json!({
+        "downloadTotal": 2_600,
+        "uploadTotal": 520,
+        "connections": [
+            {"id":"user","metadata":{"type":"tun/v-tun"},"download":1_500,"upload":300}
+        ]
+    });
+    assert_eq!(totals.adjust(&closed), Some((1_500, 300)));
+}
+#[test]
+fn traffic_totals_clamp_malformed_and_inconsistent_snapshots() {
+    let mut totals = TrafficTotals::default();
+    let response = json!({
+        "downloadTotal": 50,
+        "uploadTotal": 10,
+        "connections": [
+            null,
+            {"start":"2026-12-29T00:00:00Z","metadata":{"type":"mixed/v-chain-in","sourceIP":"127.0.0.1","sourcePort":"1234","destinationIP":"203.0.113.1","destinationPort":"443"},"download":"bad","upload":5},
+            {"id":"chain","metadata":{"type":"mixed/v-chain-in"},"download":100,"upload":"bad"},
+            {"id":"user","metadata":{"type":"mixed/v-in"},"download":50,"upload":10}
+        ]
+    });
+    assert_eq!(totals.adjust(&response), Some((0, 5)));
+
+    // A later inconsistent/reset snapshot never moves the display back.
+    let reset = json!({"downloadTotal": 1, "uploadTotal": 1, "connections": []});
+    assert_eq!(totals.adjust(&reset), Some((0, 5)));
+    assert_eq!(totals.adjust(&json!({"downloadTotal": 1})), None);
 }
