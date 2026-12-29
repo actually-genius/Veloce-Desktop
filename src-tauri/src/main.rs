@@ -457,12 +457,7 @@ fn apply_dock_icon(app: &tauri::AppHandle, mode: &str) {
     });
 }
 #[cfg(target_os = "linux")]
-fn apply_linux_window_icon(
-    window: &tauri::WebviewWindow,
-    rgba: Vec<u8>,
-    width: u32,
-    height: u32,
-) {
+fn apply_linux_window_icon(window: &tauri::WebviewWindow, rgba: Vec<u8>, width: u32, height: u32) {
     let window = window.clone();
     let _ = window.run_on_main_thread(move || {
         use gtk::prelude::GtkWindowExt;
@@ -501,12 +496,7 @@ fn apply_status_icon(app: &tauri::AppHandle, mode: &str, tooltip: &str) {
     }
     if let Some(window) = app.get_webview_window("main") {
         #[cfg(target_os = "linux")]
-        apply_linux_window_icon(
-            &window,
-            icon.rgba().to_vec(),
-            icon.width(),
-            icon.height(),
-        );
+        apply_linux_window_icon(&window, icon.rgba().to_vec(), icon.width(), icon.height());
         let _ = window.set_icon(icon);
         #[cfg(target_os = "windows")]
         {
@@ -602,14 +592,7 @@ mod taskbar_overlay {
         button_created_message();
         // SAFETY: the main window handle from Tauri; the subclass is
         // removed again on WM_NCDESTROY.
-        unsafe {
-            SetWindowSubclass(
-                hwnd.0 as HWND,
-                Some(subclass_proc),
-                SUBCLASS_ID,
-                0,
-            )
-        };
+        unsafe { SetWindowSubclass(hwnd.0 as HWND, Some(subclass_proc), SUBCLASS_ID, 0) };
     }
 }
 /// Disconnect, cancelling a connection attempt still in flight.

@@ -958,18 +958,14 @@ impl TrafficTotals {
                 }
             }
         }
-        let (excluded_down, excluded_up) = self.internal.values().fold((0u64, 0u64), |sum, bytes| {
-            (
-                sum.0.saturating_add(bytes.0),
-                sum.1.saturating_add(bytes.1),
-            )
-        });
+        let (excluded_down, excluded_up) =
+            self.internal.values().fold((0u64, 0u64), |sum, bytes| {
+                (sum.0.saturating_add(bytes.0), sum.1.saturating_add(bytes.1))
+            });
         self.displayed_down = self
             .displayed_down
             .max(total_down.saturating_sub(excluded_down));
-        self.displayed_up = self
-            .displayed_up
-            .max(total_up.saturating_sub(excluded_up));
+        self.displayed_up = self.displayed_up.max(total_up.saturating_sub(excluded_up));
         Some((self.displayed_down, self.displayed_up))
     }
 }
@@ -1567,9 +1563,7 @@ impl Session {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .adjust(&resp)?;
-        Some(
-            json!({"down":down,"up":up,"seconds":self.started.elapsed().as_secs(),"active":true}),
-        )
+        Some(json!({"down":down,"up":up,"seconds":self.started.elapsed().as_secs(),"active":true}))
     }
 }
 
