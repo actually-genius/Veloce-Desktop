@@ -1,9 +1,19 @@
 Unicode true
 RequestExecutionLevel user
-Name "Veloce"
+!ifndef ARCH
+ !define ARCH "x64"
+!endif
+!if "${ARCH}" == "x86"
+ !define PRODUCT "Veloce (x86)"
+!else if "${ARCH}" == "x64"
+ !define PRODUCT "Veloce"
+!else
+ !error "Unsupported Windows architecture"
+!endif
+Name "${PRODUCT}"
 OutFile "${OUTPUT}"
-InstallDir "$LOCALAPPDATA\Programs\Veloce"
-InstallDirRegKey HKCU "Software\Veloce" ""
+InstallDir "$LOCALAPPDATA\Programs\${PRODUCT}"
+InstallDirRegKey HKCU "Software\${PRODUCT}" ""
 SetCompressor /SOLID lzma
 Icon "${ICON}"
 UninstallIcon "${ICON}"
@@ -23,30 +33,40 @@ UninstallIcon "${ICON}"
 !insertmacro MUI_LANGUAGE "Farsi"
 LangString DesktopShortcut ${LANG_ENGLISH} "Create desktop shortcut"
 LangString DesktopShortcut ${LANG_FARSI} "ساخت میانبر روی دسکتاپ"
-Section "Veloce"
+!if "${ARCH}" == "x64"
+ !include "x64.nsh"
+ Function .onInit
+  ${IfNot} ${RunningX64}
+   MessageBox MB_ICONSTOP "Please use the Veloce x86 installer on 32-bit Windows." /SD IDOK
+   SetErrorLevel 1
+   Abort
+  ${EndIf}
+ FunctionEnd
+!endif
+Section "${PRODUCT}"
  SectionIn RO
  SetShellVarContext current
  SetOutPath "$INSTDIR"
  File /r "${STAGE}\*"
  WriteUninstaller "$INSTDIR\Uninstall.exe"
- CreateShortcut "$SMPROGRAMS\Veloce.lnk" "$INSTDIR\Veloce.exe"
- WriteRegStr HKCU "Software\Veloce" "" "$INSTDIR"
- WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloce" "DisplayName" "Veloce"
- WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloce" "DisplayVersion" "${VERSION}"
- WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloce" "Publisher" "Hossein Pira"
- WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloce" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
- WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloce" "DisplayIcon" "$INSTDIR\Veloce.exe"
+ CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\Veloce.exe"
+ WriteRegStr HKCU "Software\${PRODUCT}" "" "$INSTDIR"
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}" "DisplayName" "${PRODUCT}"
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}" "DisplayVersion" "${VERSION}"
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}" "Publisher" "Hossein Pira"
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}" "DisplayIcon" "$INSTDIR\Veloce.exe"
 SectionEnd
 Section "$(DesktopShortcut)"
  SetShellVarContext current
- CreateShortcut "$DESKTOP\Veloce.lnk" "$INSTDIR\Veloce.exe"
+ CreateShortcut "$DESKTOP\${PRODUCT}.lnk" "$INSTDIR\Veloce.exe"
 SectionEnd
 Section "Uninstall"
  SetShellVarContext current
- Delete "$SMPROGRAMS\Veloce.lnk"
- Delete "$DESKTOP\Veloce.lnk"
- DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Veloce"
- DeleteRegKey HKCU "Software\Veloce"
+ Delete "$SMPROGRAMS\${PRODUCT}.lnk"
+ Delete "$DESKTOP\${PRODUCT}.lnk"
+ DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}"
+ DeleteRegKey HKCU "Software\${PRODUCT}"
  Delete "$INSTDIR\Veloce.exe"
  Delete "$INSTDIR\WebView2Loader.dll"
  Delete "$INSTDIR\resources\hiddify-core.dll"

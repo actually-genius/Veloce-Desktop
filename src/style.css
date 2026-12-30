@@ -1486,3 +1486,34 @@ dialog .line select {
 .header-multiple input { width: auto; }
 .header-editor > textarea { width: 100%; }
 .header-editor > button { justify-self: start; }
+
+.gpsDetails {
+  padding-top: 14px;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.gpsFix {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.gpsFix svg {
+  color: var(--accent);
+}
+.gpsDetails bdi {
+  font-variant-numeric: tabular-nums;
+}
+.gpsDetails button {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+.gpsDetails .gpsConfirmed {
+  color: var(--mint);
+}
+.gpsDetails p:empty {
+  margin: 0;
+}

@@ -1,0 +1,234 @@
+//! Location comes only from the exit lookup for a specific live tunnel.
+//! Profiles supply neither coordinates nor commands.
+mod browser;
+#[cfg(target_os = "linux")]
+mod geoclue;
+mod nmea;
+mod pipe;
+use browser::{Browser, Health};
+use nmea::Feed;
+use serde_json::{json, Value};
+
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct Point {
+    latitude: f64,
+    longitude: f64,
+}
+impl Point {
+    fn new(latitude: f64, longitude: f64) -> Option<Self> {
+        if (-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude) {
+            Some(Self {
+                latitude,
+                longitude,
+            })
+        } else {
+            None
+        }
+    }
+    pub fn parse(data: &Value) -> Option<Self> {
+        fn number(v: &Value) -> Option<f64> {
+            v.as_f64().or_else(|| v.as_str()?.trim().parse().ok())
+        }
+        Self::new(number(&data["latitude"])?, number(&data["longitude"])?)
+    }
+    pub fn attach(data: &Value, mut label: Value) -> Value {
+        if let Some(p) = Self::parse(data) {
+            label["latitude"] = json!(p.latitude);
+            label["longitude"] = json!(p.longitude);
+        }
+        label
+    }
+}
+pub fn consent(store: &Value) -> bool {
+    store["settings"]["gpsSpoofing"].as_bool() == Some(true)
+}
+
+#[derive(Default)]
+pub struct Controller {
+    enabled: bool,
+    connected: bool,
+    tunnel_port: Option<u16>,
+    generation: u64,
+    tries: u8,
+    missing: bool,
+    point: Option<Point>,
+    feed: Option<Feed>,
+    #[cfg(target_os = "linux")]
+    geoclue: Option<std::io::Result<geoclue::Source>>,
+    browser: Option<Browser>,
+    browser_state: &'static str,
+    retry_ticks: u8,
+}
+impl Controller {
+    pub fn enable(&mut self, enabled: bool) {
+        if self.enabled == enabled {
+            return;
+        }
+        self.enabled = enabled;
+        if enabled {
+            self.start_feed();
+        } else {
+            self.stop_outputs();
+        }
+    }
+    fn stop_outputs(&mut self) {
+        self.feed = None;
+        #[cfg(target_os = "linux")]
+        {
+            self.geoclue = None;
+        }
+        self.browser = None;
+        self.browser_state = "idle";
+        self.retry_ticks = 0;
+    }
+    pub fn disconnect(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.connected = false;
+        self.tunnel_port = None;
+        self.point = None;
+        self.tries = 0;
+        self.missing = false;
+        self.stop_outputs();
+    }
+    pub fn connect(&mut self, tun: bool, port: u16) {
+        self.disconnect();
+        self.connected = true;
+        self.tunnel_port = tun.then_some(port);
+    }
+    // Covers reconnects on the same host/port as well as overlapping lookups.
+    pub fn begin_lookup(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        if self.missing {
+            self.tries = 0;
+        }
+        self.missing = false;
+        self.generation
+    }
+    pub fn finish_lookup(&mut self, generation: u64, exit: &Value) -> bool {
+        if generation != self.generation || !self.connected {
+            return false;
+        }
+        if self.tunnel_port.is_none() {
+            return true;
+        }
+        self.tries = self.tries.saturating_add(1);
+        let point = Point::parse(exit);
+        self.missing = point.is_none() && (!exit.is_null() || self.tries >= 5);
+        if point != self.point {
+            self.stop_outputs();
+            self.point = point;
+        }
+        self.start_feed();
+        true
+    }
+    fn target(&self) -> Option<(Point, u16)> {
+        self.enabled.then_some((self.point?, self.tunnel_port?))
+    }
+    fn start_feed(&mut self) {
+        if self.target().is_some() && self.feed.is_none() {
+            self.feed = Feed::bind().ok();
+        }
+        #[cfg(target_os = "linux")]
+        if self.target().is_some() && self.geoclue.is_none() {
+            self.geoclue = geoclue::Source::configured().transpose();
+        }
+    }
+    pub fn needs_tick(&self) -> bool {
+        self.target().is_some()
+    }
+    pub fn tick(&mut self) {
+        let Some((point, _)) = self.target() else {
+            return;
+        };
+        if let Some(feed) = &mut self.feed {
+            if feed.publish(point).is_err() {
+                self.feed = None;
+            }
+        } else {
+            self.retry_ticks += 1;
+            if self.retry_ticks >= 10 {
+                self.retry_ticks = 0;
+                self.start_feed();
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(Ok(source)) = &mut self.geoclue {
+            if let Err(e) = source.publish(point) {
+                self.geoclue = Some(Err(e));
+            }
+        }
+        if let Some(browser) = &mut self.browser {
+            self.browser_state = match browser.poll() {
+                Health::Starting => "starting",
+                Health::Ready => "ready",
+                Health::Closed => {
+                    self.browser = None;
+                    "idle"
+                }
+                Health::Failed => {
+                    self.browser = None;
+                    "failed"
+                }
+            };
+        }
+    }
+    pub fn browser(&mut self, open: bool, lang: &str) {
+        if !open {
+            self.browser = None;
+            self.browser_state = "idle";
+            return;
+        }
+        let Some((point, port)) = self.target() else {
+            return;
+        };
+        if self.browser.is_some() {
+            return;
+        }
+        match Browser::open(point, port, lang) {
+            Ok(browser) => {
+                self.browser = Some(browser);
+                self.browser_state = "starting";
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.browser_state = "unavailable"
+            }
+            Err(_) => self.browser_state = "failed",
+        }
+    }
+    pub fn status(&self) -> Value {
+        let state = if !self.enabled {
+            "off"
+        } else if !self.connected {
+            "disconnected"
+        } else if self.tunnel_port.is_none() {
+            "proxy"
+        } else if self.missing {
+            "missing"
+        } else if self.point.is_none() {
+            "waiting"
+        } else {
+            "located"
+        };
+        let mut status = json!({"state":state});
+        if let Some((p, _)) = self.target() {
+            status["latitude"] = json!(p.latitude);
+            status["longitude"] = json!(p.longitude);
+            status["browser"] = json!(self.browser_state);
+            #[cfg(target_os = "linux")]
+            if let Some(source) = &self.geoclue {
+                status["geoClue"] = json!(match source {
+                    Ok(s) if s.reading() => "streaming",
+                    Ok(_) => "listening",
+                    Err(_) => "failed",
+                });
+            }
+            if let Some(feed) = &self.feed {
+                status["port"] = json!(feed.port);
+                status["clients"] = json!(feed.clients());
+            }
+        }
+        status
+    }
+}
+#[cfg(test)]
+mod tests;

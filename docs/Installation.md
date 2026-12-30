@@ -22,20 +22,28 @@ to be installed separately, except the platform requirements noted below.
 | Platform | Packages |
 | --- | --- |
 | Windows x64 | `Veloce-windows-setup.exe`, `Veloce-windows-portable.zip` |
+| Windows x86 (32-bit) | `Veloce-windows-x86-setup.exe`, `Veloce-windows-x86-portable.zip` |
 | Linux x86_64 | `Veloce-linux-x86_64.AppImage`, `Veloce-linux-x86_64.deb`, `Veloce-linux-x86_64.rpm`, `Veloce-linux.tar.gz` |
 | macOS Intel + Apple Silicon (universal) | `Veloce-macos-universal.dmg`, `Veloce-macos-universal.zip` |
 
 ## Windows
 
-Requirement: Windows 10/11 x64 with the
+Choose x86 for 32-bit Windows 10 and x64 for 64-bit Windows 10 or 11.
+The x86 installer uses `%LOCALAPPDATA%\Programs\Veloce (x86)` and creates
+separate shortcuts and an uninstall entry. Both installed editions use the same
+profile data. Close one before opening the other. Keep portable editions in
+separate directories. The x86 build omits NaiveProxy because Cronet is unavailable.
+See [Win32 build details](Windows-x86.md).
+
+Both builds require the
 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (already
 included with current Windows 11 and most updated Windows 10 systems). Builds are
 unsigned, so SmartScreen may warn on first run: choose **More info → Run anyway** only if
 the SHA-256 hash matches `SHA256SUMS.txt`.
 
-### Setup (`Veloce-windows-setup.exe`) — recommended
+### Setup
 
-1. Run `Veloce-windows-setup.exe`. It installs per user into
+1. Run the setup for your architecture. The x64 version installs per user into
    `%LOCALAPPDATA%\Programs\Veloce` and needs no administrator rights.
 2. On the **Choose Components** page, **Create desktop shortcut** is checked by default.
    Leave it checked to get a `Veloce` shortcut on your desktop, or clear the checkbox to
@@ -51,7 +59,7 @@ folder). The uninstaller removes the program files, the bundled cores under
 `resources\` (including `resources\tor`), and both the Start Menu and desktop shortcuts.
 Your profiles/settings in the app data folder are not deleted by the uninstaller.
 
-### Portable (`Veloce-windows-portable.zip`)
+### Portable ZIP
 
 1. Extract the ZIP anywhere you can write to, for example `C:\Tools\Veloce`.
 2. Run `Veloce.exe` from the extracted folder. Keep `Veloce.exe`, `WebView2Loader.dll`

@@ -2,6 +2,8 @@
 
 ## Automated checks
 
+For the separate native browser, socket and localized settings checks see the [GPS verification report](GPS-Verification.md).
+
 ```sh
 npm test
 npm run build
@@ -13,7 +15,9 @@ python3 scripts/smoke.py src-tauri/target/release/veloce
 
 The smoke test creates a short-lived loopback HTTP target, checks the authenticated controller
 and requests HTTP 204 through the local proxy. It needs a regular network namespace. CI runs the
-interface tests, Rust format check and Rust tests on every build, and the smoke test on Linux.
+interface tests, Rust format check and Rust tests on every build, and the loopback smoke test on Linux and Windows. Each Windows job checks
+both the portable and installed programs. The x86 job runs under WOW64.
+Follow the [Win32 checklist](Windows-x86.md) on native 32-bit Windows 10 as well.
 
 ## Manual checklist
 
@@ -75,7 +79,7 @@ interface tests, Rust format check and Rust tests on every build, and the smoke 
 
 ## Release checklist
 
-1. Dispatch **Veloce desktop** with the version and publish **disabled**; verify all eight
+1. Dispatch **Veloce desktop** with the version and publish **disabled**; verify all ten
    packages and `SHA256SUMS.txt` (no source ZIP asset — GitHub provides tag archives).
 2. Install each package on a clean machine/VM for its platform.
 3. Only then dispatch again with publish enabled. Existing tags are never overwritten.

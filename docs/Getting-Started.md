@@ -12,6 +12,7 @@ ZIP, Linux AppImage/.deb/.rpm/tar.gz, macOS .dmg/.zip and Gatekeeper — is in
 | Platform | Package | Requirements |
 | --- | --- | --- |
 | Windows x64 | `Veloce-windows-setup.exe` or portable ZIP | WebView2 Runtime; build is unsigned |
+| Windows x86 | `Veloce-windows-x86-setup.exe` or `Veloce-windows-x86-portable.zip` | Windows 10 32-bit with WebView2, [limitations](Windows-x86.md) |
 | Linux x86_64 | DEB, RPM, AppImage or tar.gz | WebKitGTK 4.1, GTK 3; workflow targets Ubuntu 22.04 |
 | macOS universal | DMG or ZIP (Intel + Apple Silicon) | macOS 11.0+; ad-hoc signed, not notarized |
 

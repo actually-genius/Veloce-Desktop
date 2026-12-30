@@ -105,6 +105,7 @@ export const defaults: Obj = {
    * rejects it. Persisted with the other settings.
    */
   webrtc: "proxy",
+  gpsSpoofing: false,
   target: DEFAULT_TEST_URL,
   timeout: 8,
   /*
@@ -2641,6 +2642,20 @@ export interface ExitLocation {
   countryCode: string;
   city: string;
   region: string;
+  latitude?: number;
+  longitude?: number;
+}
+function exitCoordinates(j: Obj) {
+  function number(value: unknown): number {
+    if (typeof value === "number") return value;
+    if (typeof value === "string" && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim()))
+      return Number(value);
+    return NaN;
+  }
+  const latitude = number(j.latitude), longitude = number(j.longitude);
+  return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
+    ? { latitude, longitude }
+    : {};
 }
 export const exitLabel = (x: ExitLocation) =>
   [x.city, x.country].filter(Boolean).join(", ");
@@ -2649,6 +2664,7 @@ export function parseIpWho(j: Obj): ExitLocation | null {
   const code = String(j.country_code || "").trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(code)) return null;
   return {
+    ...exitCoordinates(j),
     ip: String(j.ip || ""),
     country: String(j.country || ""),
     countryCode: code,
@@ -2661,6 +2677,7 @@ export function parseFreeIpApi(j: Obj): ExitLocation | null {
   const code = String(j.countryCode || "").trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(code)) return null;
   return {
+    ...exitCoordinates(j),
     ip: String(j.ipAddress || ""),
     country: String(j.countryName || ""),
     countryCode: code,
@@ -2781,6 +2798,8 @@ export function clearExitLocation(key?: string): void {
  */
 export function normalizeSettings(stored: Obj | undefined): Obj {
   const settings = { ...defaults, ...(stored || {}) };
+  // Only an explicit boolean in the local vault counts as opt-in.
+  settings.gpsSpoofing = stored?.gpsSpoofing === true;
   if (!settings.target || settings.target === LEGACY_TEST_URL) {
     settings.target = DEFAULT_TEST_URL;
   }

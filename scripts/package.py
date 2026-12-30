@@ -1,4 +1,4 @@
-"""Platform packaging for the same eight distribution formats as CCloud.
+"""Platform packaging for Windows x86/x64, Linux and macOS.
 
 Stages the built binary, the bundled cores, geo data, licenses and
 docs, then produces the Windows portable ZIP and NSIS installer, the
@@ -12,12 +12,13 @@ import os
 import plistlib
 import shutil
 import subprocess
-import sys
 import tarfile
 import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
+
+from windows_packages import TARGETS, filenames, verify_portable, verify_setup
 
 root = Path(__file__).resolve().parents[1]
 src = root / "src-tauri"
@@ -51,27 +52,31 @@ def docs(path):
     files(root / "licenses", path / "licenses")
 
 
-def core(dst, system):
+def core(dst, system, arch=None):
     """Stage the bundled cores, geo data and notices for one platform."""
     files(src / "resources/geo", dst / "geo")
-    files(resource / "aether-licenses", dst / "aether-licenses")
-    for f in (
-        ["hiddify-core.dll", "libcronet.dll", "aether.exe"]
-        if system == "win"
-        else ["hiddify-core.so", "aether"]
-    ):
-        copy(resource / f, dst / f)
+    source = resource
+    if arch == "x86":
+        source = Path(os.environ.get("CORE_DIR", target / "windows-x86-cores"))
+    files(source / "aether-licenses", dst / "aether-licenses")
+    binaries = ["hiddify-core.so", "aether"]
+    if system == "win":
+        binaries = ["hiddify-core.dll", "aether.exe"]
+        if arch == "x64":
+            binaries.append("libcronet.dll")
+    for f in binaries:
+        copy(source / f, dst / f)
         if f == "aether":
             (dst / f).chmod(0o755)
     # Official Psiphon tunnel core, where Aether looks for it.
     psiphon = (
         "pt/psiphon-tunnel-core.exe" if system == "win" else "pt/psiphon-tunnel-core"
     )
-    copy(resource / psiphon, dst / psiphon)
+    copy(source / psiphon, dst / psiphon)
     (dst / psiphon).chmod(0o755)
     # Bundled Tor daemon (expert bundle) with libraries, geoip data
     # and the lyrebird pluggable transport.
-    files(resource / "tor", dst / "tor")
+    files(source / "tor", dst / "tor")
     for binary in [
         dst / "tor/tor",
         dst / "tor/tor.exe",
@@ -82,13 +87,20 @@ def core(dst, system):
             binary.chmod(0o755)
 
 
-def windows(stage):
+def windows(stage, arch="x64"):
     """Build the Windows portable ZIP from the staged release build."""
-    rel = Path(os.getenv("WIN_RELEASE", target / "release"))
+    portable, _ = filenames(arch)
+    # Keep the pre-existing native x64 layout for local builds.
+    triple = os.getenv("WIN_TARGET", TARGETS[arch] if arch == "x86" else "")
+    if triple and triple not in (TARGETS[arch], TARGETS[arch].replace("-msvc", "-gnu")):
+        raise ValueError(f"{triple} is not the selected {arch} target")
+    rel = Path(os.getenv("WIN_RELEASE", target / triple / "release"))
+    launcher_dir = Path(os.getenv("CARGO_TARGET_DIR", src / "tor-launcher/target"))
+    launcher = launcher_dir / triple / "release/veloce-tor.exe"
     copy(rel / "veloce.exe", stage / "Veloce.exe")
     if (rel / "WebView2Loader.dll").exists():
         copy(rel / "WebView2Loader.dll", stage / "WebView2Loader.dll")
-    core(stage / "resources", "win")
+    core(stage / "resources", "win", arch)
     # GUI-subsystem Tor launcher: the core execs this instead of
     # tor.exe so no Tor console window appears (see
     # src-tauri/tor-launcher/src/main.rs). It must sit beside tor.exe,
@@ -96,31 +108,36 @@ def windows(stage):
     # launcher in the resources tree can never overwrite the release
     # build (that is how a console-subsystem debug launcher shipped
     # in 0.3.11 and the Tor window came back).
-    copy(src / "tor-launcher/target/release/veloce-tor.exe", stage / "resources/tor/veloce-tor.exe")
+    copy(launcher, stage / "resources/tor/veloce-tor.exe")
     docs(stage)
     with zipfile.ZipFile(
-        out / "Veloce-windows-portable.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=7
+        out / portable, "w", zipfile.ZIP_DEFLATED, compresslevel=7
     ) as z:
         for f in sorted(stage.rglob("*")):
             if f.is_file():
                 z.write(f, f.relative_to(stage))
         z.writestr("portable.flag", "Veloce-Data\n")
+    verify_portable(out / portable, arch)
 
 
-def nsis(stage):
+def nsis(stage, arch="x64"):
     """Build the Windows NSIS installer from the portable staging tree."""
-    with zipfile.ZipFile(out / "Veloce-windows-portable.zip") as archive:
+    portable, setup = filenames(arch)
+    hashes = verify_portable(out / portable, arch)
+    with zipfile.ZipFile(out / portable) as archive:
         archive.extractall(stage)
     (stage / "portable.flag").unlink()
     run(
         "makensis",
         "-V2",
         "-DVERSION=" + version,
+        "-DARCH=" + arch,
         "-DSTAGE=" + str(stage),
-        "-DOUTPUT=" + str(out / "Veloce-windows-setup.exe"),
+        "-DOUTPUT=" + str(out / setup),
         "-DICON=" + str(src / "icons/icon.ico"),
         root / "packaging/installer.nsi",
     )
+    verify_setup(out / setup, hashes)
 
 
 def linux(temp):
@@ -266,7 +283,17 @@ def macos(temp):
 
 
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("format", choices=("windows", "nsis", "linux", "macos"))
+    parser.add_argument("--arch", choices=TARGETS)
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as t:
-        {"windows": windows, "nsis": nsis, "linux": linux, "macos": macos}[sys.argv[1]](
-            Path(t).resolve()
-        )
+        stage = Path(t).resolve()
+        if args.format in ("windows", "nsis"):
+            {"windows": windows, "nsis": nsis}[args.format](stage, args.arch or "x64")
+        elif args.arch:
+            parser.error("--arch applies only to windows or nsis")
+        else:
+            {"linux": linux, "macos": macos}[args.format](stage)

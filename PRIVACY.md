@@ -15,7 +15,7 @@
 ## Short version
 
 Veloce Desktop has **no accounts, no analytics and no tracking**. Your profiles stay on your
-computer. The app only talks to the servers **you** configure, plus the update check you control.
+computer. Network activity, including exit lookup and optional checks, is described below.
 
 ## Stored on your device
 
@@ -40,9 +40,13 @@ computer. The app only talks to the servers **you** configure, plus the update c
 - Exit location while connected: once per connection, the app asks ipwho.is (falling
   back to freeipapi.com) through the tunnel/proxy which country/city your exit IP is
   in, to show the flag on the Home card; the result is kept for that connection and
-  is not re-asked on tab switches or window focus changes. Those services see the exit IP, like any site you visit through the tunnel.
+  is not re-asked on tab switches or window focus changes. The same responses provide approximate coordinates. GPS Settings offers an explicit retry if they are missing. Those services see the exit IP, like any site you visit through the tunnel.
 - Tor, Psiphon and Aether profiles contact their respective networks when you connect
   with them; Tailscale contacts your coordination server.
+
+## GPS Spoofing
+
+The switch is off by default. While enabled with a valid VPN exit, the local NMEA stream is readable by other processes on this computer. An optional Linux GeoClue socket can feed the system location service when separately configured. The local browser check reads location only on request, may display a real position if emulation fails, and does not transmit the sample. Sites you grant permission can read location. The temporary browser may make its own network requests and cache browsing data on disk. A forced exit can leave temporary files behind. Veloce does not store coordinates in the vault or forward the check result to its own server. See [GPS and cleanup](docs/GPS-Spoofing.md).
 
 ## Caveats
 
