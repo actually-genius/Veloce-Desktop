@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version such as 0.3.29 or v0.3.29
-        default: "0.3.29"
+        description: Version such as 0.3.30 or v0.3.30
+        default: "0.3.30"
         required: true
         type: string
       publish:
-        description: Publish only after all eight packages pass
+        description: Publish only after all ten packages pass
         default: false
         type: boolean
 permissions:
@@ -40,13 +40,42 @@ jobs:
             echo "Tag v$VERSION already exists"
             exit 1
           fi
-  build:
+  go32:
     needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      hiddify: ${{ steps.cores.outputs.hiddify }}
+      manifest: ${{ steps.cores.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: Install Win32 cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-i686 g++-mingw-w64-i686
+      - id: cores
+        name: Build Windows 386 Hiddify and Psiphon from pinned sources
+        run: bash scripts/build-win32-go.sh "$RUNNER_TEMP/go32"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: intermediate-go32
+          path: ${{ runner.temp }}/go32/
+          if-no-files-found: error
+          retention-days: 2
+  build:
+    needs: [prepare, go32]
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows-x64, os: windows-2022, package: windows }
+          - { name: Windows-x64, os: windows-2022, package: windows, arch: x64, target: x86_64-pc-windows-msvc }
+          - { name: Windows-x86, os: windows-2022, package: windows, arch: x86, target: i686-pc-windows-msvc }
           - { name: Linux-x64, os: ubuntu-22.04, package: linux }
           # Intel runner pool: the macOS arm64 pool is capacity
           # constrained and GitHub cancels queued arm64 jobs after
@@ -55,9 +84,12 @@ jobs:
           # still produces arm64 + x86_64 slices on Intel.
           - { name: macOS-Universal, os: macos-15-intel, package: macos }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 120
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
+      WIN_TARGET: ${{ matrix.target }}
+      VELOCE_X86_CORE_SHA256: ${{ needs.go32.outputs.hiddify }}
+      CARGO_PROFILE_TEST_DEBUG: "0"
       MACOSX_DEPLOYMENT_TARGET: "11.0"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
@@ -75,9 +107,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ${{ matrix.name }}
       - name: Install Linux prerequisites
         if: runner.os == 'Linux'
         run: |
@@ -86,29 +120,59 @@ jobs:
       - name: Set platform version
         shell: bash
         run: python scripts/version.py "$VERSION"
-      - name: Build interface and install verified Hiddify and Aether cores
+      - name: Build interface and test packaging rules
+        shell: bash
         run: |
           npm ci
           npm test
           npm run build
-          python scripts/core.py
-      - name: Build the Windows Tor launcher beside tor.exe
-        if: runner.os == 'Windows'
+          python -m unittest discover -s tests -p 'test_windows*.py'
+      - name: Install verified release cores
+        if: matrix.arch != 'x86'
+        run: python scripts/core.py
+      - uses: actions/download-artifact@v4
+        if: matrix.arch == 'x86'
+        with:
+          name: intermediate-go32
+          path: ${{ runner.temp }}/go32
+      - uses: actions/checkout@v4
+        if: matrix.arch == 'x86'
+        with:
+          repository: CluvexStudio/Aether
+          ref: 88393a60b4976f334446ce59f125fa7426fa4ec7
+          path: vendor-aether
+          persist-credentials: false
+      - uses: ilammy/setup-nasm@v1
+        if: matrix.arch == 'x86'
+      - name: Build Aether for Win32 and install the verified i686 Tor bundle
+        if: matrix.arch == 'x86'
         shell: pwsh
+        env:
+          VELOCE_X86_GO_MANIFEST: ${{ needs.go32.outputs.manifest }}
         run: |
-          cargo build --release --locked --manifest-path src-tauri/tor-launcher/Cargo.toml
-          Copy-Item src-tauri/tor-launcher/target/release/veloce-tor.exe src-tauri/resources/tor/veloce-tor.exe
-      - name: Rust checks
+          $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+          python scripts/win32_cores.py "$env:RUNNER_TEMP/go32" vendor-aether
+      - name: Check formatting
         working-directory: src-tauri
-        run: |
-          cargo fmt --all -- --check
-          cargo test --locked
-      - name: Use static Windows CRT
+        run: cargo fmt --all -- --check
+      - name: Test and compile Windows application and GUI Tor launcher
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: '"RUSTFLAGS=-C target-feature=+crt-static" | Out-File $env:GITHUB_ENV -Append -Encoding utf8'
-      - name: Compile desktop application
-        if: runner.os != 'macOS'
+        working-directory: src-tauri
+        shell: bash
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          cargo build --locked --release --target "$WIN_TARGET" --manifest-path tor-launcher/Cargo.toml
+          mkdir -p resources/tor
+          cp "tor-launcher/target/$WIN_TARGET/release/veloce-tor.exe" resources/tor/
+          cargo test --locked --target "$WIN_TARGET"
+          cargo build --locked --release --target "$WIN_TARGET" --features custom-protocol
+      - name: Rust tests
+        if: runner.os != 'Windows'
+        working-directory: src-tauri
+        run: cargo test --locked
+      - name: Compile Linux application
+        if: runner.os == 'Linux'
         working-directory: src-tauri
         run: cargo build --release --locked --features custom-protocol
       - name: Verify the local core and data path
@@ -119,11 +183,15 @@ jobs:
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           npm run tauri build -- --target universal-apple-darwin --bundles app
-      - name: Build the Windows Tor launcher (release)
-        if: runner.os == 'Windows'
-        run: cargo build --release --locked --manifest-path src-tauri/tor-launcher/Cargo.toml
       - name: Package native artifacts
+        if: runner.os != 'Windows'
         run: python scripts/package.py ${{ matrix.package }}
+      - name: Check and test the Windows portable package
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python scripts/package.py windows --arch ${{ matrix.arch }}
+          python scripts/windows_smoke.py out ${{ matrix.arch }} portable
       - uses: actions/upload-artifact@v4
         with:
           name: Veloce-${{ env.VERSION }}-${{ matrix.name }}
@@ -131,32 +199,58 @@ jobs:
           if-no-files-found: error
           compression-level: 0
   installer:
-    needs: [prepare, build]
+    needs: [prepare, go32, build]
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
+      VELOCE_X86_CORE_SHA256: ${{ needs.go32.outputs.hiddify }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Veloce-${{ env.VERSION }}-Windows-x64
+          name: Veloce-${{ env.VERSION }}-Windows-${{ matrix.arch }}
           path: out
       - run: |
           sudo apt-get update
           sudo apt-get install -y nsis nsis-common p7zip-full
+          python3 -m unittest discover -s tests -p 'test_windows*.py'
           python3 scripts/version.py "$VERSION"
-          python3 scripts/package.py nsis
-          7z t out/Veloce-windows-setup.exe
+          python3 scripts/package.py nsis --arch ${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
-          name: Veloce-${{ env.VERSION }}-Windows-Setup
-          path: out/Veloce-windows-setup.exe
+          name: Veloce-${{ env.VERSION }}-Windows-${{ matrix.arch }}-Setup
+          path: out/*-setup.exe
           if-no-files-found: error
           compression-level: 0
+  test-setup:
+    needs: [prepare, installer]
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Veloce-${{ needs.prepare.outputs.version }}-Windows-${{ matrix.arch }}-Setup
+          path: out
+      - name: Install, run a loopback proxy test and uninstall on a fresh Windows runner
+        run: python scripts/windows_smoke.py out ${{ matrix.arch }} setup
   assemble:
-    needs: [prepare, build, installer]
+    needs: [prepare, go32, build, installer, test-setup]
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -169,8 +263,12 @@ jobs:
           pattern: Veloce-*
           path: out
           merge-multiple: true
-      - name: Verify eight packages and checksums
+      - name: Verify ten packages and checksums
+        env:
+          VELOCE_X86_CORE_SHA256: ${{ needs.go32.outputs.hiddify }}
         run: |
+          sudo apt-get update
+          sudo apt-get install -y p7zip-full
           python3 scripts/version.py "$VERSION"
           python3 scripts/verify.py out
           # No source ZIP asset: GitHub already provides source archives
