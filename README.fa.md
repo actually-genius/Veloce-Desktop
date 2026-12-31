@@ -109,6 +109,13 @@ npm run tauri dev
 [h3dev.pira@gmail.com](mailto:h3dev.pira@gmail.com) · گیت‌هاب:
 [@frank-vpl](https://github.com/frank-vpl)
 
+## مشارکت کنندگان
+
+- [@actually-genius](https://github.com/actually-genius) — پشتیبانی Smart DNS
+  ‏(`dns://`) ‏(PR #10)
+
+همهٔ [مشارکت کنندگان](https://github.com/frank-vpl/Veloce-Desktop/graphs/contributors) را ببینید.
+
 ## مجوز
 
 GPL-3.0-only — فایل [LICENSE](LICENSE). مجوز اجزای شخص ثالث، از جمله هسته‌های Hiddify (x-ray, sing-box) و Aether، در

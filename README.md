@@ -175,6 +175,8 @@ Per-Process Proxy, Building, Testing and FAQ. See also the
 - [@actually-genius](https://github.com/actually-genius) — Smart DNS
   (`dns://`) support (PR #10)
 
+See all [contributors](https://github.com/frank-vpl/Veloce-Desktop/graphs/contributors).
+
 ## License
 
 GPL-3.0-only — see [LICENSE](LICENSE). Third-party components, including the Hiddify (x-ray, sing-box) and Aether cores,
