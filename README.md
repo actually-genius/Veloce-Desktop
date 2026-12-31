@@ -10,7 +10,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/frank-vpl/Veloce-Desktop?style=for-the-badge&label=Latest%20release&color=6d5df6)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/frank-vpl/Veloce-Desktop/total?style=for-the-badge&label=Downloads&color=00b894)](https://github.com/frank-vpl/Veloce-Desktop/releases)
-[![Windows](https://img.shields.io/badge/Windows-x64-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%2B%20x86-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![Linux](https://img.shields.io/badge/Linux-x86__64-fcc624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-Universal-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
@@ -36,6 +36,7 @@ packages include all cores.
 
 ## Features
 
+- **[GPS Spoofing](docs/GPS-Spoofing.md)** — off by default. In Settings → General, publish the approximate TUN exit to a temporary Chromium-based browser and local NMEA receivers. Linux supports an optional administrator-configured GeoClue socket. The switch leaves the VPN connected. [Verification status](docs/GPS-Verification.md)
 - **Universal chain (all protocols)** — every Manual, VPN, Aether, Psiphon and Tor profile has a **Chain** select, default **Alone (no chain)**: **After partner** goes through the partner first and exits here, **Before partner** exits through the partner; the partner picker lists every other profile (any generic/endpoint protocol, Aether, Psiphon, Tor — including chained ones, labeled and used as a single alone hop, their own chain neither used nor changed) and the partner is resolved by id at connect time, so editing it updates the chain. Aether as the exit dials through the first hop (MASQUE/Gool/MASQUE-in-MASQUE over HTTP/2; WireGuard/Gool classic cannot ride an upstream proxy), Psiphon ↔ Aether runs inside the one bundled core, and Tor can sit on either side. Honest limits: Bond cannot chain (no detour field), two Aether or two Psiphon profiles cannot chain together, chains are exactly two hops with no cycles, and a Psiphon/Tor profile uses either its built-in chain mode or the universal chain, not both (picking one in the form visibly resets the other to Alone). Routing/settings changes that affect the tunnel now reconnect automatically while connected, Reset is also on the Routing page and works while connected (reconnecting with the defaults), and editing the connected profile or its chain partner reconnects with the edit
 - **Free Psiphon + chaining** — the official [Psiphon tunnel core](https://github.com/psiphon-labs/psiphon-tunnel-core) (GPL-3.0) runs inside the bundled Aether core; chaining is chosen only in the Psiphon profile (Add profile → Psiphon, or its pencil) — any config (every protocol), Aether or Tor behind or before Psiphon (**Tor after Psiphon** / **Psiphon after Tor**), or Psiphon alone, for networks that filter one side, with a selectable exit region; connecting never asks about Psiphon
 - **Embedded Hiddify (x-ray, sing-box) core v6.2.1 and Aether core v2.5.0** — downloaded and SHA-256-verified at build time, shipped in packages
@@ -86,8 +87,11 @@ publish run:
 | Platform | Packages |
 | --- | --- |
 | Windows x64 | `Veloce-windows-setup.exe`, `Veloce-windows-portable.zip` |
+| Windows x86 | `Veloce-windows-x86-setup.exe`, `Veloce-windows-x86-portable.zip` |
 | Linux x86_64 | `Veloce-linux-x86_64.deb`, `Veloce-linux-x86_64.rpm`, `Veloce-linux-x86_64.AppImage`, `Veloce-linux.tar.gz` |
 | macOS Intel + Apple Silicon | `Veloce-macos-universal.dmg`, `Veloce-macos-universal.zip` |
+
+The [Windows x86 build](docs/Windows-x86.md) targets 32-bit Windows 10 with WebView2. NaiveProxy is unavailable on x86 because it needs Cronet.
 
 Each release also includes `SHA256SUMS.txt`; source code is available from GitHub's
 tag archives, so no source ZIP asset is published. Windows packages require

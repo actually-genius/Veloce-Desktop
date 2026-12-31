@@ -1,6 +1,6 @@
 [package]
 name = "veloce"
-version = "0.3.30"
+version = "0.3.31"
 description = "Veloce desktop client powered by Hiddify and Aether cores"
 authors = ["Hossein Pira"]
 license = "GPL-3.0-only"
@@ -29,6 +29,7 @@ reqwest = { version = "0.12", default-features = false, features = [
 rand = "0.8"
 libloading = "0.8"
 tempfile = "3"
+time = "0.3"
 aes-gcm = "0.10"
 argon2 = "0.5"
 sha2 = "0.10"

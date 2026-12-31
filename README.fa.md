@@ -10,7 +10,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/frank-vpl/Veloce-Desktop?style=for-the-badge&label=Latest%20release&color=6d5df6)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/frank-vpl/Veloce-Desktop/total?style=for-the-badge&label=Downloads&color=00b894)](https://github.com/frank-vpl/Veloce-Desktop/releases)
-[![Windows](https://img.shields.io/badge/Windows-x64-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%2B%20x86-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![Linux](https://img.shields.io/badge/Linux-x86__64-fcc624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-Universal-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
@@ -35,6 +35,7 @@
 
 ## امکانات
 
+- **[شبیه‌سازی موقعیت GPS](docs/GPS-Spoofing.fa.md)** — پیش‌فرض خاموش است. در تنظیمات عمومی می‌توانید موقعیت تقریبی خروجی VPN را برای مرورگر موقت و گیرنده‌های محلی NMEA فعال کنید. در لینوکس امکان تنظیم جداگانهٔ GeoClue هم وجود دارد. خاموش کردن گزینه اتصال VPN را قطع نمی‌کند. [گزارش آزمون](docs/GPS-Verification.md)
 - **هسته‌های داخلی Hiddify (x-ray, sing-box) 6.2.1 و Aether 2.5.0** — هنگام ساخت دریافت و با SHA-256 بررسی می‌شوند
 - **پروفایل Aether WARP** — افزودن پروفایل ← Aether: اتصال به Cloudflare WARP بدون سرور یا فایل کانفیگ؛ هستهٔ Aether هویت رایگان ثبت می‌کند و گیت‌وی پیدا می‌کند (MASQUE / WireGuard / Gool / Gool classic / MASQUE-in-MASQUE)، با دکمهٔ مداد قابل ویرایش
 - **زنجیره عمومی (همه پروتکل‌ها)** — هر پروفایل دستی، VPN، Aether، Psiphon و Tor یک سلکت **زنجیره** دارد با پیش‌فرض **تنها (بدون زنجیره)**: **بعد از شریک** اول از شریک عبور می‌کند و از اینجا خارج می‌شود، **قبل از شریک** از شریک خارج می‌شود؛ انتخاب شریک همه پروفایل‌های دیگر را نشان می‌دهد (هر پروتکل generic/endpoint، Aether، Psiphon، Tor — از جمله زنجیره‌دارها که با برچسب مشخص و به‌صورت یک hop تنها استفاده می‌شوند و زنجیره خودشان نه استفاده می‌شود نه تغییر می‌کند) و شریک هنگام اتصال با id پیدا می‌شود، پس ویرایش آن زنجیره را به‌روز می‌کند. Aether به‌عنوان خروجی از hop اول عبور می‌کند (MASQUE/Gool/MASQUE-in-MASQUE روی HTTP/2؛ WireGuard و Gool classic از پروکسی بالادستی عبور نمی‌کنند)، Psiphon و Aether داخل همان یک هسته اجرا می‌شوند و Tor می‌تواند هر دو طرف باشد. محدودیت‌های صادقانه: Bond زنجیره نمی‌شود (فیلد detour ندارد)، دو پروفایل Aether یا دو Psiphon با هم زنجیره نمی‌شوند، زنجیره دقیقاً 2 hop است و چرخه ندارد و پروفایل Psiphon/Tor یا حالت زنجیره داخلی خودش را استفاده می‌کند یا زنجیره عمومی را، نه هر دو (انتخاب یکی در فرم، دیگری را آشکارا به «تنها» برمی‌گرداند). تغییرات مسیریابی/تنظیمات مؤثر بر تونل هنگام اتصال خودکار اتصال مجدد می‌گیرند، بازنشانی در صفحه مسیریابی هم هست و هنگام اتصال هم کار می‌کند (با پیش‌فرض‌ها اتصال مجدد) و ویرایش پروفایل متصل یا شریک زنجیره‌اش با ویرایش جدید اتصال مجدد می‌گیرد
@@ -76,8 +77,11 @@
 | سکو | بسته‌ها |
 | --- | --- |
 | ویندوز x64 | `Veloce-windows-setup.exe`، `Veloce-windows-portable.zip` |
+| ویندوز x86 | `Veloce-windows-x86-setup.exe`، `Veloce-windows-x86-portable.zip` |
 | لینوکس x86_64 | `Veloce-linux-x86_64.deb`، `Veloce-linux-x86_64.rpm`، `Veloce-linux-x86_64.AppImage`، `Veloce-linux.tar.gz` |
 | macOS اینتل + Apple Silicon | `Veloce-macos-universal.dmg`، `Veloce-macos-universal.zip` |
+
+برای ویندوز ۱۰ نسخهٔ ۳۲ بیتی، بستهٔ x86 را همراه WebView2 استفاده کنید. در این نسخه به‌دلیل نبود Cronet برای ویندوز ۳۲ بیتی، NaiveProxy در دسترس نیست. [راهنمای نصب و آزمون](docs/Windows-x86.fa.md)
 
 هر ریلیز `SHA256SUMS.txt` هم دارد؛ سورس‌کد از آرشیو تگ‌های گیت‌هاب در دسترس است و زیپ سورس جداگانه منتشر نمی‌شود. ویندوز به WebView2، لینوکس به WebKitGTK 4.1 و
 GTK 3 و macOS به نسخهٔ 11.0 یا بالاتر نیاز دارد. راهنمای گام‌به‌گام نصب، به‌روزرسانی و حذف همهٔ بسته‌ها — از جمله چک‌باکس

@@ -83,6 +83,10 @@ pub fn lan() -> Option<String> {
 pub fn check(v: &V) -> Result<()> {
     match v {
         V::Object(obj) => {
+            #[cfg(all(windows, target_arch = "x86"))]
+            if obj.get("type").and_then(V::as_str) == Some("naive") {
+                return Err("NaiveProxy requires a Cronet-enabled build.".into());
+            }
             for (key, value) in obj {
                 let k = key.to_lowercase().replace('-', "_");
                 if k.ends_with("_path")
@@ -1986,6 +1990,18 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(windows, target_arch = "x86"))]
+    #[test]
+    fn win32_explains_unsupported_naive_profiles() {
+        let nested = json!({"raw": {"type": "naive", "server": "example.net"}});
+        assert_eq!(
+            check(&nested).unwrap_err(),
+            "NaiveProxy requires a Cronet-enabled build."
+        );
+        assert!(check(&json!({"raw": {"type": "socks"}})).is_ok());
+    }
+
     fn request() -> Request {
         Request {
             settings: json!({"mode":"tun","dns":"https://dns.example/dns-query","stack":"mixed","bootstrap":"1.1.1.1","mtu":1500,"strategy":"prefer_ipv6","apps":"only","processes":"foo.exe, bar","regional":"custom","region":"ir","geoIp":true,"geoSite":false,"fakeDns":true,"mux":"off","fragment":"off","noCache":false,"log":"warn"}),

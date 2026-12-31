@@ -10,7 +10,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/frank-vpl/Veloce-Desktop?style=for-the-badge&label=Latest%20release&color=6d5df6)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/frank-vpl/Veloce-Desktop/total?style=for-the-badge&label=Downloads&color=00b894)](https://github.com/frank-vpl/Veloce-Desktop/releases)
-[![Windows](https://img.shields.io/badge/Windows-x64-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%2B%20x86-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![Linux](https://img.shields.io/badge/Linux-x86__64-fcc624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-Universal-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
@@ -76,8 +76,11 @@ Veloce Desktop 是 [Veloce Android 版](https://github.com/frank-vpl/Veloce) 的
 | 平台 | 软件包 |
 | --- | --- |
 | Windows x64 | `Veloce-windows-setup.exe`、`Veloce-windows-portable.zip` |
+| Windows x86 | `Veloce-windows-x86-setup.exe`、`Veloce-windows-x86-portable.zip` |
 | Linux x86_64 | `Veloce-linux-x86_64.deb`、`Veloce-linux-x86_64.rpm`、`Veloce-linux-x86_64.AppImage`、`Veloce-linux.tar.gz` |
 | macOS Intel + Apple Silicon | `Veloce-macos-universal.dmg`、`Veloce-macos-universal.zip` |
+
+32 位 Windows 10 用户请选择 [x86 版本](docs/Windows-x86.md) 并安装 WebView2。由于缺少 Windows x86 版 Cronet，此版本无法使用 NaiveProxy。
 
 每个版本还包含 `SHA256SUMS.txt`；源码可从 GitHub 标签归档获取，不再单独发布源码 ZIP。Windows 需要 WebView2，Linux 需要
 WebKitGTK 4.1 与 GTK 3，macOS 需要 11.0 或更高版本。每个软件包的逐步安装、更新与卸载说明——包括 Windows 安装程序的

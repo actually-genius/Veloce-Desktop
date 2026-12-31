@@ -11,6 +11,9 @@
 mod aether;
 mod config;
 mod delay;
+#[cfg(test)]
+mod exit_tests;
+mod gps;
 mod guard;
 mod lan;
 mod proxy;
@@ -39,6 +42,7 @@ fn err(e: impl std::fmt::Display) -> String {
 struct App {
     vault: Vault,
     session: Mutex<Option<Session>>,
+    gps: Mutex<gps::Controller>,
     portable: bool,
     /*
      * Set by disconnect while a connect is still in flight (Aether's
@@ -61,6 +65,10 @@ async fn load(state: State<'_, Shared>, pass: Option<String>) -> Result<Value> {
     let app = state.inner().clone();
     blocking(move || {
         let mut v = app.vault.load(pass)?;
+        app.gps
+            .lock()
+            .map_err(err)?
+            .enable(gps::consent(&v["data"]));
         v["portable"] = json!(app.portable);
         v["version"] = json!(env!("CARGO_PKG_VERSION"));
         v["platform"] = json!(std::env::consts::OS);
@@ -82,7 +90,21 @@ async fn load(state: State<'_, Shared>, pass: Option<String>) -> Result<Value> {
 #[tauri::command]
 async fn save(state: State<'_, Shared>, data: Value, new_pass: Option<String>) -> Result<()> {
     let app = state.inner().clone();
-    blocking(move || app.vault.save(data, new_pass)).await
+    blocking(move || {
+        // Only a local vault preference can opt in. A connection request,
+        // imported profile, subscription or deep link cannot enable outputs.
+        let enabled = gps::consent(&data);
+        if !enabled {
+            // Stop even if a disk error prevents persistence.
+            app.gps.lock().map_err(err)?.enable(false);
+        }
+        app.vault.save(data, new_pass)?;
+        if enabled {
+            app.gps.lock().map_err(err)?.enable(true);
+        }
+        Ok(())
+    })
+    .await
 }
 fn checked_url(text: &str, allow_http: bool) -> Result<url::Url> {
     let head = text.split('#').next().unwrap_or(text);
@@ -309,8 +331,11 @@ async fn update() -> Result<Value> {
     .await
 }
 fn stop(app: &App) -> Result<()> {
+    app.gps.lock().map_err(err)?.disconnect();
     lan::stop();
     let mut lock = app.session.lock().map_err(err)?;
+    // A racing connect may have completed while stop waited on the lock.
+    app.gps.lock().map_err(err)?.disconnect();
     let result = Proxy::restore(&app.vault.base);
     *lock = None;
     result
@@ -612,6 +637,7 @@ async fn connect(state: State<'_, Shared>, request: Request) -> Result<()> {
     app.cancel.store(false, Ordering::SeqCst);
     blocking(move || {
         let mut lock = app.session.lock().map_err(err)?;
+        app.gps.lock().map_err(err)?.disconnect();
         Proxy::restore(&app.vault.base)?;
         // Reconnect/switch replaces the old LAN forwarding listener too,
         // even if the new connection fails or sharing is now disabled.
@@ -642,6 +668,10 @@ async fn connect(state: State<'_, Shared>, request: Request) -> Result<()> {
             Proxy::restore(&app.vault.base)?;
             return Err(aether::CANCELLED.into());
         }
+        app.gps
+            .lock()
+            .map_err(err)?
+            .connect(request.settings["mode"] == "tun", session.port);
         *lock = Some(session);
         Ok(())
     })
@@ -736,28 +766,50 @@ fn parse_ipwho(j: &Value) -> Option<Value> {
     if code.len() != 2 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
         return None;
     }
-    Some(json!({
-        "ip": j["ip"].as_str().unwrap_or(""),
-        "country": j["country"].as_str().unwrap_or(""),
-        "countryCode": code,
-        "city": j["city"].as_str().unwrap_or(""),
-        "region": j["region"].as_str().unwrap_or(""),
-    }))
+    Some(gps::Point::attach(
+        j,
+        json!({
+            "ip": j["ip"].as_str().unwrap_or(""),
+            "country": j["country"].as_str().unwrap_or(""),
+            "countryCode": code,
+            "city": j["city"].as_str().unwrap_or(""),
+            "region": j["region"].as_str().unwrap_or(""),
+        }),
+    ))
 }
 fn parse_freeipapi(j: &Value) -> Option<Value> {
     let code = j["countryCode"].as_str()?.trim().to_uppercase();
     if code.len() != 2 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
         return None;
     }
-    Some(json!({
-        "ip": j["ipAddress"].as_str().unwrap_or(""),
-        "country": j["countryName"].as_str().unwrap_or(""),
-        "countryCode": code,
-        "city": j["cityName"].as_str().unwrap_or(""),
-        "region": j["regionName"].as_str().unwrap_or(""),
-    }))
+    Some(gps::Point::attach(
+        j,
+        json!({
+            "ip": j["ipAddress"].as_str().unwrap_or(""),
+            "country": j["countryName"].as_str().unwrap_or(""),
+            "countryCode": code,
+            "city": j["cityName"].as_str().unwrap_or(""),
+            "region": j["regionName"].as_str().unwrap_or(""),
+        }),
+    ))
+}
+fn preferred_exit(results: impl Iterator<Item = Value>) -> Option<Value> {
+    let mut label = None;
+    for result in results {
+        if gps::Point::parse(&result).is_some() {
+            return Some(result);
+        }
+        label.get_or_insert(result);
+    }
+    label
 }
 fn fetch_exit(port: u16) -> Option<Value> {
+    fetch_exit_from(
+        port,
+        ["https://ipwho.is/", "https://freeipapi.com/api/json"],
+    )
+}
+fn fetch_exit_from(port: u16, urls: [&str; 2]) -> Option<Value> {
     /*
      * SOCKS5 with remote DNS (socks5h), like the Android app: the
      * domain is resolved by the core/Tor exit, never locally, and no
@@ -775,43 +827,99 @@ fn fetch_exit(port: u16) -> Option<Value> {
         .timeout(Duration::from_secs(20))
         .build()
         .ok()?;
-    for (url, parse) in [
-        (
-            "https://ipwho.is/",
-            parse_ipwho as fn(&Value) -> Option<Value>,
-        ),
-        (
-            "https://freeipapi.com/api/json",
-            parse_freeipapi as fn(&Value) -> Option<Value>,
-        ),
-    ] {
-        if let Ok(response) = client.get(url).header("Accept", "application/json").send() {
-            if response.status().is_success() {
-                if let Ok(body) = response.json::<Value>() {
-                    if let Some(found) = parse(&body) {
-                        return Some(found);
-                    }
-                }
-            }
+    let parsers: [fn(&Value) -> Option<Value>; 2] = [parse_ipwho, parse_freeipapi];
+    preferred_exit(urls.into_iter().zip(parsers).filter_map(|(url, parse)| {
+        let response = client
+            .get(url)
+            .header("Accept", "application/json")
+            .send()
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
         }
-    }
-    None
+        let body: Value = serde_json::from_reader(response.take(128 * 1024)).ok()?;
+        parse(&body)
+    }))
 }
-/// Look up the tunnel's exit country through the local proxy.
+/// Never hold the session lock across a remote lookup. Reject old results
+/// even if a reconnect reused the same host and port.
 #[tauri::command]
 async fn exit_location(state: State<'_, Shared>) -> Result<Value> {
     let app = state.inner().clone();
     blocking(move || {
-        let port = {
+        let (port, generation) = {
             let lock = app.session.lock().map_err(err)?;
-            match lock.as_ref().filter(|session| session.alive()) {
-                Some(session) => session.port,
+            match lock.as_ref().filter(|s| s.alive()) {
+                Some(s) => (s.port, app.gps.lock().map_err(err)?.begin_lookup()),
                 None => return Ok(Value::Null),
             }
         };
-        Ok(fetch_exit(port).unwrap_or(Value::Null))
+        let found = fetch_exit(port).unwrap_or(Value::Null);
+        let lock = app.session.lock().map_err(err)?;
+        if app.cancel.load(Ordering::SeqCst) || !lock.as_ref().is_some_and(Session::alive) {
+            return Ok(Value::Null);
+        }
+        if app
+            .gps
+            .lock()
+            .map_err(err)?
+            .finish_lookup(generation, &found)
+        {
+            return Ok(found);
+        }
+        Ok(Value::Null)
     })
     .await
+}
+#[tauri::command]
+async fn gps_status(state: State<'_, Shared>) -> Result<Value> {
+    let app = state.inner().clone();
+    blocking(move || Ok(app.gps.lock().map_err(err)?.status())).await
+}
+#[tauri::command]
+async fn gps_browser(state: State<'_, Shared>, open: bool, lang: String) -> Result<Value> {
+    let app = state.inner().clone();
+    blocking(move || {
+        if open {
+            let session = app.session.lock().map_err(err)?;
+            if app.cancel.load(Ordering::SeqCst) || !session.as_ref().is_some_and(Session::alive) {
+                app.gps.lock().map_err(err)?.disconnect();
+            } else {
+                app.gps.lock().map_err(err)?.browser(true, &lang);
+            }
+        } else {
+            app.gps.lock().map_err(err)?.browser(false, &lang);
+        }
+        let status = app.gps.lock().map_err(err)?.status();
+        Ok(status)
+    })
+    .await
+}
+/// Run independently of WebView timers, including while hidden in the tray.
+/// When both locks are needed, always take session before GPS.
+fn gps_monitor(app: &Shared) -> std::io::Result<()> {
+    let weak = Arc::downgrade(app);
+    std::thread::Builder::new()
+        .name("gps-monitor".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let Some(app) = weak.upgrade() else { break };
+            if !app.gps.lock().is_ok_and(|gps| gps.needs_tick()) {
+                continue;
+            }
+            let Ok(lock) = app.session.try_lock() else {
+                continue;
+            };
+            let alive =
+                !app.cancel.load(Ordering::SeqCst) && lock.as_ref().is_some_and(Session::alive);
+            let Ok(mut gps) = app.gps.lock() else { break };
+            if alive {
+                gps.tick();
+            } else {
+                gps.disconnect();
+            }
+        })?;
+    Ok(())
 }
 /// Read/clear real core output over the existing authenticated worker
 /// channel. Never wait behind a long connection attempt.
@@ -851,6 +959,7 @@ async fn stats(state: State<'_, Shared>) -> Result<Value> {
                 ));
             }
             let held = session.hold;
+            app.gps.lock().map_err(err)?.disconnect();
             lan::stop();
             if !held {
                 Proxy::restore(&app.vault.base)?;
@@ -1132,14 +1241,17 @@ fn main() {
             let (base, portable) = location(app.handle())?;
             let vault = Vault::new(base)?;
             let _ = Proxy::restore(&vault.base);
-            app.manage(Arc::new(App {
+            let shared = Arc::new(App {
                 session: Mutex::new(None),
+                gps: Mutex::new(gps::Controller::default()),
                 cancel: Arc::new(AtomicBool::new(false)),
                 op_cancel: Arc::new(AtomicBool::new(false)),
                 probes: delay::Manager::default(),
                 vault,
                 portable,
-            }));
+            });
+            gps_monitor(&shared)?;
+            app.manage(shared);
             use tauri::{
                 menu::{MenuBuilder, MenuItemBuilder},
                 tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -1218,6 +1330,8 @@ fn main() {
             lan_stop,
             lan_status,
             exit_location,
+            gps_status,
+            gps_browser,
             prepare_probes,
             cancel_probes,
             probe,

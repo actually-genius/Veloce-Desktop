@@ -1178,7 +1178,9 @@ test("exit location: stale result discarded, failure settles to globe", async ()
   let calls = 0;
   const fail = async () => { calls++; return null; };
   ensureExitLocation("3:c", fail, [0, 0, 0]);
-  await tick();
+  // Windows timer granularity (~15.6ms) makes three chained
+  // zero-delay retries take longer than one tick; wait for settle.
+  for (let i = 0; i < 100 && !exitSnapshot()?.settled; i++) await tick();
   assert.equal(calls, 3);
   assert.equal(exitSnapshot().settled, true);
   assert.equal(exitSnapshot().location, null);

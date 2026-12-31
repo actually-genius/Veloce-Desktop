@@ -1,8 +1,8 @@
 """Install only verified cores: sing-box (Hiddify), Aether, Psiphon, Tor.
 
-All are pinned to an exact upstream release and verified against the
-archive SHA-256 published with that release before anything is
-extracted. Aether (CluvexStudio/Aether, AGPL-3.0) ships as a separate
+Prebuilt archives are pinned by SHA-256. Windows x86 builds Hiddify,
+Aether and Psiphon from pinned sources in the release workflow.
+Aether (CluvexStudio/Aether, AGPL-3.0) ships as a separate
 bundled binary together with the official Psiphon tunnel core
 (github.com/psiphon-labs/psiphon-tunnel-core, GPL-3.0) it drives as
 its pluggable transport; the Tor helper (lyrebird) in the archive is
@@ -15,9 +15,9 @@ import platform
 import shutil
 import subprocess
 import tarfile
-import zipfile
 import tempfile
 import urllib.request
+import zipfile
 from pathlib import Path
 
 VERSION = "v6.2.1"
@@ -203,6 +203,13 @@ def install_aether(root, system):
 # published sha256sums-signed-build.txt digests.
 TOR_VERSION = "16.0.4"
 TOR_ASSETS = {
+    "Windows-x86": [
+        (
+            "tor-expert-bundle-windows-i686-16.0.4.tar.gz",
+            "321a3a27026edbf40d0576515ea0c133b9848e36dd0e4c0e3c318d1704ce9db9",
+            "tor",
+        )
+    ],
     "Windows": [
         (
             "tor-expert-bundle-windows-x86_64-16.0.4.tar.gz",
@@ -279,7 +286,11 @@ def install_tor(root, system):
             with tarfile.open(path, "r:gz") as bundle:
                 members = {m.name: m for m in bundle if m.isfile()}
                 installed = []
-                for name in TOR_MEMBERS:
+                names = list(TOR_MEMBERS)
+                if system == "Windows-x86":
+                    names.extend(name for name in members if name.startswith("tor/")
+                                 and name.count("/") == 1 and name.lower().endswith(".dll"))
+                for name in names:
                     member = members.get(name)
                     if member is None:
                         continue
@@ -300,7 +311,7 @@ def install_tor(root, system):
                             "wb"
                         ) as out:
                             shutil.copyfileobj(src, out)
-            exe = dest / ("tor.exe" if system == "Windows" else "tor")
+            exe = dest / ("tor.exe" if system in ("Windows", "Windows-x86") else "tor")
             if not exe.is_file():
                 raise ValueError(f"Tor executable missing in {archive}: {installed}")
             for binary in [exe, dest / "pluggable_transports" / "lyrebird",

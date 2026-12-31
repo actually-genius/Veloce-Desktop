@@ -20,6 +20,13 @@ GROUPS = [
         ],
     ),
     (
+        "Windows x86 (32-bit)",
+        [
+            ("Setup-x86", "2d7d9a", "windows", "Veloce-windows-x86-setup.exe"),
+            ("Portable-x86", "67b7d1", "windows", "Veloce-windows-x86-portable.zip"),
+        ],
+    ),
+    (
         "Linux x86_64",
         [
             ("AppImage-x86_64", "f84e29", "linux", "Veloce-linux-x86_64.AppImage"),
@@ -41,6 +48,8 @@ FOOTER = """\
 > [!NOTE]
 > Windows builds are unsigned. macOS builds are ad-hoc signed, without
 > notarization. Verify downloads against `SHA256SUMS.txt`.
+> Windows x86 targets 32-bit Windows 10 with WebView2. NaiveProxy requires
+> Cronet and is unavailable in this build.
 
 Full changelog: https://github.com/{repo}/blob/main/CHANGELOG.md
 """

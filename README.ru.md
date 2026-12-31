@@ -10,7 +10,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/frank-vpl/Veloce-Desktop?style=for-the-badge&label=Latest%20release&color=6d5df6)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/frank-vpl/Veloce-Desktop/total?style=for-the-badge&label=Downloads&color=00b894)](https://github.com/frank-vpl/Veloce-Desktop/releases)
-[![Windows](https://img.shields.io/badge/Windows-x64-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%2B%20x86-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![Linux](https://img.shields.io/badge/Linux-x86__64-fcc624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-Universal-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/frank-vpl/Veloce-Desktop/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
@@ -76,8 +76,11 @@ expert bundle) для профилей Tor. Отдельная установк�
 | Платформа | Пакеты |
 | --- | --- |
 | Windows x64 | `Veloce-windows-setup.exe`, `Veloce-windows-portable.zip` |
+| Windows x86 | `Veloce-windows-x86-setup.exe`, `Veloce-windows-x86-portable.zip` |
 | Linux x86_64 | `Veloce-linux-x86_64.deb`, `Veloce-linux-x86_64.rpm`, `Veloce-linux-x86_64.AppImage`, `Veloce-linux.tar.gz` |
 | macOS Intel + Apple Silicon | `Veloce-macos-universal.dmg`, `Veloce-macos-universal.zip` |
+
+Для 32-разрядной Windows 10 используйте [сборку x86](docs/Windows-x86.md) и WebView2. NaiveProxy недоступен из-за отсутствия Cronet для Windows x86.
 
 Каждый релиз также содержит `SHA256SUMS.txt`; исходный код доступен в архивах тегов GitHub, отдельный ZIP с исходниками не публикуется. Windows требует WebView2,
 Linux — WebKitGTK 4.1 и GTK 3, macOS — 11.0 или новее. Пошаговые инструкции по установке, обновлению и удалению каждого пакета —

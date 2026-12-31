@@ -4,6 +4,17 @@ All notable changes to Veloce Desktop are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.31] - 2026-12-31
+
+### Added
+- **GPS spoofing on desktop**: match the browser and system location
+  to the VPN exit, with GeoClue support on Linux and verification
+  docs.
+- **Windows x86 (32-bit) builds**: setup and portable packages for
+  32-bit Windows 10 with WebView2, with Hiddify and Psiphon cores
+  built for Windows 386. NaiveProxy requires Cronet and is
+  unavailable in the x86 build.
+
 ## [0.3.30] - 2026-12-29
 
 ### Fixed

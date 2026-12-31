@@ -9,6 +9,9 @@
   Visual Studio C++ Build Tools + WebView2 on Windows, Xcode on macOS, and on Ubuntu 22.04 the
   packages listed in `.github/workflows/build.yaml` (WebKitGTK 4.1, appindicator, librsvg, …)
 
+The [Windows x86 instructions](Windows-x86.md) cover the separate 32-bit Go and
+Rust builds and both package formats. The native Windows commands below target x64.
+
 ## Develop
 
 ```sh
@@ -40,7 +43,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --features custom-pro
 
 Dispatch **Veloce desktop** in GitHub Actions with a version. Leave **publish** disabled for a
 test build: the workflow builds on Windows, Ubuntu 22.04 and macOS (universal), validates the
-eight packages, adds `SHA256SUMS.txt` (no source ZIP — GitHub already provides
+ten packages, adds `SHA256SUMS.txt` (no source ZIP — GitHub already provides
 source archives for every release tag), and preserves existing tags.
 Only an explicit publish run creates a release. Windows is unsigned; macOS is ad-hoc signed and
 not notarized. The workflow has not yet been run in the target repository.

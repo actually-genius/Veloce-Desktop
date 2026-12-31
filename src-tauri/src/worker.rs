@@ -58,11 +58,17 @@ fn engine(args: &[String]) -> Result<()> {
     {
         let mut h = Sha256::new();
         std::io::copy(&mut std::fs::File::open(&path).map_err(err)?, &mut h).map_err(err)?;
-        let expected = if cfg!(windows) {
-            "4c9e836089dab46c086d99cf05f464891029335cc4214f178db3c0d334ba7e6d"
-        } else {
-            "bc655f76f19d9989210d826ffe1b93db4a674be0d47a31259845d12f1e547b1f"
-        };
+        // The Win32 Go DLL is built from pinned source. Pin its digest in
+        // the executable at compile time, including in the elevated worker.
+        #[cfg(all(windows, target_arch = "x86"))]
+        let expected = env!(
+            "VELOCE_X86_CORE_SHA256",
+            "Build the Win32 cores first (see docs/Windows-x86.md)"
+        );
+        #[cfg(all(windows, not(target_arch = "x86")))]
+        let expected = "4c9e836089dab46c086d99cf05f464891029335cc4214f178db3c0d334ba7e6d";
+        #[cfg(not(windows))]
+        let expected = "bc655f76f19d9989210d826ffe1b93db4a674be0d47a31259845d12f1e547b1f";
         if format!("{:x}", h.finalize()) != expected {
             return Err("Unexpected Hiddify Core checksum".into());
         }
