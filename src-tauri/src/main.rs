@@ -875,9 +875,7 @@ async fn exit_location(state: State<'_, Shared>) -> Result<Value> {
         let (port, generation) = {
             let lock = app.session.lock().map_err(err)?;
             match lock.as_ref().filter(|s| s.alive()) {
-                Some(s) if !s.smart_dns => {
-                    (s.port, app.gps.lock().map_err(err)?.begin_lookup())
-                }
+                Some(s) if !s.smart_dns => (s.port, app.gps.lock().map_err(err)?.begin_lookup()),
                 _ => return Ok(Value::Null),
             }
         };
