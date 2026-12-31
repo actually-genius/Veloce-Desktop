@@ -111,10 +111,7 @@ npm run tauri dev
 
 ## مشارکت کنندگان
 
-- [@actually-genius](https://github.com/actually-genius) — پشتیبانی Smart DNS
-  ‏(`dns://`) ‏(PR #10)
-
-همهٔ [مشارکت کنندگان](https://github.com/frank-vpl/Veloce-Desktop/graphs/contributors) را ببینید.
+[![Contributors](https://contrib.rocks/image?repo=frank-vpl/Veloce-Desktop)](https://github.com/frank-vpl/Veloce-Desktop/graphs/contributors)
 
 ## مجوز
 

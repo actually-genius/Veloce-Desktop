@@ -108,6 +108,10 @@ npm run tauri dev
 [h3dev.pira@gmail.com](mailto:h3dev.pira@gmail.com) · GitHub:
 [@frank-vpl](https://github.com/frank-vpl)
 
+## Участники
+
+[![Contributors](https://contrib.rocks/image?repo=frank-vpl/Veloce-Desktop)](https://github.com/frank-vpl/Veloce-Desktop/graphs/contributors)
+
 ## Лицензия
 
 GPL-3.0-only — см. [LICENSE](LICENSE). Лицензии сторонних компонентов, включая ядра Hiddify (x-ray, sing-box) и Aether, —

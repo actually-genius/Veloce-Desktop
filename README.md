@@ -172,10 +172,7 @@ Per-Process Proxy, Building, Testing and FAQ. See also the
 
 ## Contributors
 
-- [@actually-genius](https://github.com/actually-genius) — Smart DNS
-  (`dns://`) support (PR #10)
-
-See all [contributors](https://github.com/frank-vpl/Veloce-Desktop/graphs/contributors).
+[![Contributors](https://contrib.rocks/image?repo=frank-vpl/Veloce-Desktop)](https://github.com/frank-vpl/Veloce-Desktop/graphs/contributors)
 
 ## License
 
