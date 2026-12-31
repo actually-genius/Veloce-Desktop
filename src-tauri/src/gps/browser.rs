@@ -398,9 +398,14 @@ impl Protocol {
     }
     fn send_override(&mut self, out: &mut impl Write, sid: &str) -> io::Result<()> {
         match self.point {
-            Some(p) => self.send(out, sid, "Emulation.setGeolocationOverride", json!({
-                "latitude":p.latitude,"longitude":p.longitude,"accuracy":ACCURACY_METERS
-            })),
+            Some(p) => self.send(
+                out,
+                sid,
+                "Emulation.setGeolocationOverride",
+                json!({
+                    "latitude":p.latitude,"longitude":p.longitude,"accuracy":ACCURACY_METERS
+                }),
+            ),
             None => self.send(out, sid, "Emulation.clearGeolocationOverride", json!({})),
         }
     }
