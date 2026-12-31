@@ -17,6 +17,7 @@ mod gps;
 mod guard;
 mod lan;
 mod proxy;
+mod smartdns;
 mod vault;
 mod worker;
 use config::Request;
@@ -161,7 +162,28 @@ fn fetch(text: &str, allow: bool) -> Result<String> {
 /// Parse imported text or a subscription URL into server nodes.
 #[tauri::command]
 async fn import_profiles(text: String, url: bool, allow_http: bool) -> Result<Value> {
-    blocking(move || worker::parse(if url { fetch(&text, allow_http)? } else { text })).await
+    blocking(move || {
+        let content = if url { fetch(&text, allow_http)? } else { text };
+        let (rest, dns_nodes) = smartdns::split_subscription(&content);
+        if dns_nodes.is_empty() {
+            return worker::parse(rest);
+        }
+        if rest.trim().is_empty() {
+            return Ok(json!({
+                "outbounds": dns_nodes,
+                "endpoints": [],
+                "dns": {"servers": []},
+            }));
+        }
+        let mut parsed = worker::parse(rest)?;
+        if let Some(outbounds) = parsed["outbounds"].as_array_mut() {
+            outbounds.extend(dns_nodes);
+        } else {
+            parsed["outbounds"] = json!(dns_nodes);
+        }
+        Ok(parsed)
+    })
+    .await
 }
 fn valid_bridge_line(line: &str, transport: &str) -> bool {
     let parts: Vec<&str> = line.split_whitespace().collect();
@@ -650,7 +672,7 @@ async fn connect(state: State<'_, Shared>, request: Request) -> Result<()> {
         if session.proxy {
             Proxy::start(&app.vault.base, session.port)?;
         }
-        if request.settings["share"] == true {
+        if request.settings["share"] == true && !session.smart_dns {
             /*
              * LAN sharing starts with the connection; a bind
              * failure fails the connect clearly instead of silently
@@ -738,6 +760,9 @@ async fn lan_start(state: State<'_, Shared>, settings: Value) -> Result<Value> {
             .as_ref()
             .filter(|session| session.alive())
             .ok_or("Connect first to start LAN sharing")?;
+        if session.smart_dns {
+            return Err("LAN sharing is not available for Smart DNS".into());
+        }
         lan::start(lan::Policy::parse(&settings)?, session.port)
     })
     .await
@@ -850,8 +875,10 @@ async fn exit_location(state: State<'_, Shared>) -> Result<Value> {
         let (port, generation) = {
             let lock = app.session.lock().map_err(err)?;
             match lock.as_ref().filter(|s| s.alive()) {
-                Some(s) => (s.port, app.gps.lock().map_err(err)?.begin_lookup()),
-                None => return Ok(Value::Null),
+                Some(s) if !s.smart_dns => {
+                    (s.port, app.gps.lock().map_err(err)?.begin_lookup())
+                }
+                _ => return Ok(Value::Null),
             }
         };
         let found = fetch_exit(port).unwrap_or(Value::Null);
@@ -984,6 +1011,11 @@ fn measure(
     }
     let s = &req.settings;
     let timeout = Duration::from_secs(config::number(s, "timeout", 2, 30)?);
+    // DNS-only Smart DNS profiles have no proxy outbound: measure a
+    // single DNS round trip directly against the resolver.
+    if config::is_smart_dns(&req.node) {
+        return smartdns::measure_dns_latency(&req.node, timeout, cancel);
+    }
     let raw = &req.node["raw"];
     let host = raw["server"]
         .as_str()
