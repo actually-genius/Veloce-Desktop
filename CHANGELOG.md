@@ -24,6 +24,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ### Changed
 
+- The Iran flag in the server list now uses the same 4:3 aspect as the
+  other flags instead of a square asset that rendered cropped.
+
 - Settings now opens Google sign-in and signed-in Maps in the default browser.
   The temporary GPS window remains available for signed-out Maps use.
   Google sign-in and the location override stay in separate profiles.
