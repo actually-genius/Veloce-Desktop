@@ -12,6 +12,14 @@
 
 Veloce does not alter Windows Location Service, macOS Core Location, ordinary browser profiles, Safari or physical GNSS hardware. The Windows override API is a [Limited Access Feature](https://learn.microsoft.com/en-us/uwp/api/windows.devices.geolocation.provider.geolocationprovider.setoverrideposition) requiring Microsoft authorization. [Apple's documented test simulation](https://developer.apple.com/documentation/xcode/simulating-location-in-tests) applies to test code. This distribution carries no restricted entitlement or sensor driver.
 
+## Google Maps and startup errors
+
+1. Wait for confirmation and check a sample in the temporary window. Select **Open Google Maps** there. The link opens in the same tab without coordinates or a referrer. The local check does not contact Google.
+2. Select **Your location** on the map and decide whether to allow that site's own request. The initial viewport can differ from a fresh position. The NMEA client counter is independent of browser GPS.
+3. If sites stall in regular browsers, try **Settings → Network → Tunnel → Block web QUIC in VPN mode**, wait for the VPN to reconnect and reload the site. This optional setting rejects detected QUIC on UDP 443 entering the TUN, across sites. It lets clients retry with TCP. Turn it off again if it makes no difference. Server reachability, DNS and rendering problems have separate causes.
+
+The local startup page withholds both buttons until confirmation. Veloce uses the current mixed inbound as an HTTP proxy and disables QUIC in the temporary profile. HTTPS uses CONNECT. Routing still follows the configured rules. Before the first confirmation, a failed launch can move to another installed browser. After confirmation, closing the window ends the session. A new click starts a fresh profile. If setup repeatedly fails, record the browser name and version, OS version and exact error in Settings. Leave out coordinates, credentials and VPN profiles.
+
 ## Session and privacy
 
 The existing Home lookup queries ipwho.is and, if needed, freeipapi.com through the core's SOCKS5 inbound with remote DNS. Results must have a valid country code and both coordinates in range for GPS. A label-only response can still populate Home. After five failed attempts or a label without coordinates, use **Retry exit lookup**. No coordinates are stored in the vault. Late results cannot populate a replacement tunnel even on the same port. IP-based coordinates are approximate. The browser reports 5,000 m nominal accuracy. NMEA readers can compute their own accuracy estimates. Reconnect for a fresh lookup if the public IP changes without a new session.

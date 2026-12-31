@@ -3,16 +3,16 @@
 use super::{pipe, Point};
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     io::{self, BufRead, BufReader, PipeReader, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command},
     sync::{mpsc, Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 
-const TIMEOUT: Duration = Duration::from_secs(15);
+const TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_MESSAGE: u64 = 1024 * 1024;
 
 #[cfg(target_os = "linux")]
@@ -43,22 +43,45 @@ fn candidates() -> Vec<PathBuf> {
 }
 #[cfg(windows)]
 fn candidates() -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    for root in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
-        if let Some(dir) = std::env::var_os(root)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-        {
-            for path in [
-                r"Microsoft\Edge\Application\msedge.exe",
-                r"Google\Chrome\Application\chrome.exe",
-                r"Chromium\Application\chrome.exe",
-            ] {
-                paths.push(dir.join(path));
-            }
-        }
+    let roots = [
+        "ProgramW6432",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "LOCALAPPDATA",
+    ]
+    .into_iter()
+    .filter_map(std::env::var_os)
+    .map(PathBuf::from)
+    .filter(|p| p.is_absolute())
+    .collect::<Vec<_>>();
+    [
+        r"Google\Chrome\Application\chrome.exe",
+        r"Microsoft\Edge\Application\msedge.exe",
+        r"Chromium\Application\chrome.exe",
+    ]
+    .iter()
+    .flat_map(|path| roots.iter().map(move |root| root.join(path)))
+    .collect()
+}
+
+// Resolve aliases for deduplication only. Some launchers depend on argv[0].
+pub(super) fn installed() -> VecDeque<PathBuf> {
+    let mut seen = HashSet::new();
+    candidates()
+        .into_iter()
+        .filter(|p| p.is_file() && seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone())))
+        .collect()
+}
+pub(super) fn label(path: &Path) -> &'static str {
+    let name = path.to_string_lossy().to_ascii_lowercase();
+    if name.contains("msedge") || name.contains("microsoft-edge") || name.contains("microsoft edge")
+    {
+        "Microsoft Edge"
+    } else if name.contains("chromium") {
+        "Chromium"
+    } else {
+        "Google Chrome"
     }
-    paths
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -66,11 +89,13 @@ pub(super) enum Health {
     Starting,
     Ready,
     Closed,
-    Failed,
+    Failed(&'static str),
 }
 struct Progress {
     health: Health,
     deadline: Option<Instant>,
+    confirmed: bool,
+    landing: Option<(tempfile::NamedTempFile, PathBuf)>,
 }
 pub(super) struct Browser {
     child: Child,
@@ -81,17 +106,18 @@ pub(super) struct Browser {
 enum Event {
     Message(Value),
     End,
+    Malformed,
     Close,
 }
 
 impl Browser {
-    pub fn open(point: Point, port: u16, lang: &str) -> io::Result<Self> {
-        let path = candidates()
-            .into_iter()
-            .find(|p| p.is_file())
-            .ok_or(io::ErrorKind::NotFound)?;
+    pub fn open(path: &Path, point: Point, port: u16, lang: &str) -> io::Result<Self> {
         let mut cmd = Command::new(path);
-        cmd.arg(format!("--proxy-server=socks5://127.0.0.1:{port}"));
+        // v-in is the same loopback mixed inbound used by the VPN. Let it
+        // resolve the CONNECT host. Do not fall back to a direct connection.
+        cmd.arg(format!("--proxy-server=http://127.0.0.1:{port}"));
+        #[cfg(test)]
+        cmd.args(["--headless=new", "--disable-gpu"]);
         let lang = match lang {
             "fa" | "ar" | "de" | "ru" | "tr" | "zh" => lang,
             _ => "en",
@@ -117,8 +143,13 @@ impl Browser {
             std::fs::set_permissions(profile.path(), std::fs::Permissions::from_mode(0o700))?;
         }
         let file = profile.path().join("location.html");
-        std::fs::write(&file, include_str!("location.html"))?;
-        let mut url = url::Url::from_file_path(file).map_err(|_| io::ErrorKind::InvalidInput)?;
+        // The user cannot click the local GPS test or the Maps link until
+        // Chromium has accepted the override and resumed the page. A file
+        // refresh preserves the language fragment and needs no HTTP server.
+        std::fs::write(&file, include_bytes!("waiting.html"))?;
+        let mut landing = tempfile::NamedTempFile::new_in(profile.path())?;
+        landing.write_all(include_bytes!("location.html"))?;
+        let mut url = url::Url::from_file_path(&file).map_err(|_| io::ErrorKind::InvalidInput)?;
         url.set_fragment(Some(lang));
         let mut directory = std::ffi::OsString::from("--user-data-dir=");
         directory.push(profile.path());
@@ -129,12 +160,17 @@ impl Browser {
             "--disable-background-networking",
             "--disable-extensions",
             "--disable-sync",
+            "--disable-quic",
         ]);
-        let (child, input, output) = pipe::spawn(&mut cmd)?;
+        // Open the inert local page as the startup URL. Redirecting the
+        // first attachment could race Chromium startup or hit a different tab.
+        let (child, input, output) = pipe::spawn(&mut cmd, url.as_str())?;
         drop(cmd);
         let (send, receive) = mpsc::sync_channel(128);
         let progress = Arc::new(Mutex::new(Progress {
             health: Health::Starting,
+            confirmed: false,
+            landing: Some((landing, file)),
             deadline: Some(Instant::now() + TIMEOUT),
         }));
         let owner = Self {
@@ -146,42 +182,51 @@ impl Browser {
         thread::Builder::new()
             .name("gps-reader".into())
             .spawn(move || {
-                let _ = read_messages(input, &send);
-                let _ = send.send(Event::End);
+                let end = match read_messages(input, &send) {
+                    Err(e) if e.kind() == io::ErrorKind::InvalidData => Event::Malformed,
+                    _ => Event::End,
+                };
+                let _ = send.send(end);
             })?;
         thread::Builder::new()
             .name("gps-browser".into())
             .spawn(move || {
                 let mut session = Protocol::new(
                     point,
-                    url.to_string(),
                     #[cfg(test)]
                     test,
                 );
                 let result = session.run(output, receive, &progress);
                 if let Ok(mut p) = progress.lock() {
-                    p.health = if result.is_err() {
-                        Health::Failed
-                    } else {
-                        Health::Closed
+                    p.health = match result {
+                        Ok(()) => Health::Closed,
+                        Err(e) => Health::Failed(match e.kind() {
+                            io::ErrorKind::Other => "launch",
+                            io::ErrorKind::PermissionDenied => "rejected",
+                            io::ErrorKind::InvalidData => "protocol",
+                            _ => "pipe",
+                        }),
                     };
                     p.deadline = None;
                 }
             })?;
         Ok(owner)
     }
+    pub fn confirmed(&self) -> bool {
+        self.progress.lock().map_or(true, |p| p.confirmed)
+    }
     pub fn poll(&mut self) -> Health {
         let Ok(p) = self.progress.lock() else {
-            return Health::Failed;
+            return Health::Failed("protocol");
         };
         if p.deadline.is_some_and(|t| t <= Instant::now()) {
-            return Health::Failed;
+            return Health::Failed("timeout");
         }
         match self.child.try_wait() {
             Ok(None) => p.health,
-            Ok(Some(s)) if s.success() && p.health == Health::Ready => Health::Closed,
-            Ok(Some(_)) if p.health == Health::Closed => Health::Closed,
-            _ => Health::Failed,
+            Ok(Some(s)) if s.success() && p.confirmed => Health::Closed,
+            Ok(Some(_)) if matches!(p.health, Health::Failed(_)) => p.health,
+            _ => Health::Failed("exited"),
         }
     }
 }
@@ -190,7 +235,11 @@ impl Drop for Browser {
         // Only this disposable child is ever stopped. Try graceful close
         // before terminating a hung browser, then reap it.
         let _ = self.stop.try_send(Event::Close);
-        for _ in 0..15 {
+        // Release an unpublished page before attempting Windows cleanup.
+        if let Ok(mut progress) = self.progress.lock() {
+            progress.landing.take();
+        }
+        for _ in 0..25 {
             if matches!(self.child.try_wait(), Ok(Some(_))) {
                 break;
             }
@@ -223,10 +272,13 @@ fn read_messages(input: PipeReader, tx: &mpsc::SyncSender<Event>) -> io::Result<
     loop {
         buf.clear();
         reader.by_ref().take(MAX_MESSAGE).read_until(0, &mut buf)?;
-        if buf.pop() != Some(0) {
+        if buf.is_empty() {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        let message = serde_json::from_slice(&buf)?;
+        if buf.pop() != Some(0) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let message = serde_json::from_slice(&buf).map_err(|_| io::ErrorKind::InvalidData)?;
         if tx.send(Event::Message(message)).is_err() {
             return Ok(());
         }
@@ -237,7 +289,6 @@ fn read_messages(input: PipeReader, tx: &mpsc::SyncSender<Event>) -> io::Result<
 // of the override for that specific page session.
 struct Protocol {
     point: Point,
-    landing: Option<String>,
     next: u64,
     pending: HashMap<u64, (String, &'static str, Instant)>,
     pages: HashSet<String>,
@@ -245,10 +296,9 @@ struct Protocol {
     test: Option<TestPage>,
 }
 impl Protocol {
-    fn new(point: Point, landing: String, #[cfg(test)] test: Option<TestPage>) -> Self {
+    fn new(point: Point, #[cfg(test)] test: Option<TestPage>) -> Self {
         Self {
             point,
-            landing: Some(landing),
             next: 0,
             pending: HashMap::new(),
             pages: HashSet::new(),
@@ -303,8 +353,9 @@ impl Protocol {
         while let Ok(event) = receive.recv() {
             match event {
                 Event::Close => return self.send(&mut out, "", "Browser.close", json!({})),
+                Event::Malformed => return Err(io::ErrorKind::InvalidData.into()),
                 Event::End => {
-                    return if self.landing.is_none() {
+                    return if progress.lock().is_ok_and(|p| p.confirmed) && self.pages.is_empty() {
                         Ok(())
                     } else {
                         Err(io::ErrorKind::UnexpectedEof.into())
@@ -314,7 +365,11 @@ impl Protocol {
             }
             let mut p = progress.lock().map_err(|_| io::ErrorKind::Other)?;
             if self.pending.is_empty() && !self.pages.is_empty() {
+                if let Some((landing, path)) = p.landing.take() {
+                    landing.persist(path).map_err(io::Error::other)?;
+                }
                 p.health = Health::Ready;
+                p.confirmed = true;
                 p.deadline = None;
             } else {
                 p.health = Health::Starting;
@@ -336,8 +391,16 @@ impl Protocol {
                 let sid = params["sessionId"]
                     .as_str()
                     .ok_or(io::ErrorKind::InvalidData)?;
-                if params["targetInfo"]["type"] != "page" || sid.is_empty() {
+                if sid.is_empty() {
                     return Err(io::ErrorKind::InvalidData.into());
+                }
+                if params["targetInfo"]["type"] != "page" {
+                    // Older browsers may ignore the target filter. A worker
+                    // must not stall a site or count as a confirmed GPS tab.
+                    if params["waitingForDebugger"] == true {
+                        self.send(out, sid, "Runtime.runIfWaitingForDebugger", json!({}))?;
+                    }
+                    return Ok(());
                 }
                 self.send(out,sid,"Emulation.setGeolocationOverride",json!({
                     "latitude":self.point.latitude,"longitude":self.point.longitude,"accuracy":5000.0
@@ -355,24 +418,24 @@ impl Protocol {
                 else {
                     return Ok(());
                 };
-                if v["sessionId"].as_str().unwrap_or("") != sid
-                    || !v["result"].is_object()
-                    || v.get("error").is_some()
-                    || v["result"]["errorText"].is_string()
-                {
+                if v["sessionId"].as_str().unwrap_or("") != sid {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                if v.get("error").is_some() {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                if !v["result"].is_object() || v["result"]["errorText"].is_string() {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
                 if method == "Emulation.setGeolocationOverride" {
                     self.pages.insert(sid.clone());
                     self.send(out, &sid, "Runtime.runIfWaitingForDebugger", json!({}))?;
-                    if let Some(landing) = self.landing.take() {
-                        #[cfg(test)]
-                        let landing = self
-                            .test
-                            .as_ref()
-                            .map(|t| t.origin.clone())
-                            .unwrap_or(landing);
-                        self.send(out, &sid, "Page.navigate", json!({"url":landing}))?;
+                }
+                // Only the test fixture navigates a tab, after both acks.
+                #[cfg(test)]
+                if method == "Runtime.runIfWaitingForDebugger" && self.pages.contains(&sid) {
+                    if let Some(test) = self.test.take() {
+                        self.send(out, &sid, "Page.navigate", json!({"url":test.origin}))?;
                     }
                 }
             }

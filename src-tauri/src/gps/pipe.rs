@@ -5,18 +5,26 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
-pub(super) fn spawn(cmd: &mut Command) -> io::Result<(Child, PipeReader, PipeWriter)> {
+pub(super) fn spawn(
+    cmd: &mut Command,
+    landing: &str,
+) -> io::Result<(Child, PipeReader, PipeWriter)> {
     let (input, write) = pipe()?;
     let (read, output) = pipe()?;
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .arg("--remote-debugging-pipe");
-    let child = inherit(cmd, input, output)?;
+    let child = inherit(cmd, input, output, landing)?;
     Ok((child, read, write))
 }
 #[cfg(unix)]
-fn inherit(cmd: &mut Command, input: PipeReader, output: PipeWriter) -> io::Result<Child> {
+fn inherit(
+    cmd: &mut Command,
+    input: PipeReader,
+    output: PipeWriter,
+    landing: &str,
+) -> io::Result<Child> {
     use std::os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::process::CommandExt,
@@ -43,10 +51,15 @@ fn inherit(cmd: &mut Command, input: PipeReader, output: PipeWriter) -> io::Resu
             Ok(())
         });
     }
-    cmd.arg("about:blank").spawn()
+    cmd.arg(landing).spawn()
 }
 #[cfg(windows)]
-fn inherit(cmd: &mut Command, input: PipeReader, output: PipeWriter) -> io::Result<Child> {
+fn inherit(
+    cmd: &mut Command,
+    input: PipeReader,
+    output: PipeWriter,
+    landing: &str,
+) -> io::Result<Child> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
     let read = input.as_raw_handle();
@@ -62,5 +75,5 @@ fn inherit(cmd: &mut Command, input: PipeReader, output: PipeWriter) -> io::Resu
             return Err(io::Error::last_os_error());
         }
     }
-    cmd.arg("about:blank").spawn()
+    cmd.arg(landing).spawn()
 }

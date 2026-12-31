@@ -1854,6 +1854,16 @@ pub fn build(
         let mut by_port = json!({"port":[3478,5349,19302,19305],"network":["tcp","udp"]});
         webrtc_action(&mut by_port);
         rules.push(by_port);
+        // A tunnel that silently loses QUIC can leave HTTP/3 sites
+        // waiting for a long time. Opt in separately from GPS. Reject
+        // recognised QUIC on the TUN only, without rerouting TCP, DNS,
+        // other UDP, the core's own transport, or changing the leak guard.
+        if tun && s["blockWebQuic"] == true {
+            rules.push(json!({
+                "inbound":["v-tun"], "network":["udp"], "protocol":["quic"],
+                "port":[443], "action":"reject"
+            }));
+        }
         // Custom rules next, ahead of bypass-LAN, region routing
         // and split tunneling; first enabled match wins.
         let custom = custom_rules(s)?;
@@ -2010,6 +2020,39 @@ mod tests {
             chain_port: None,
             data_dir: None,
             chain_node: None,
+        }
+    }
+    #[test]
+    fn web_quic_is_an_independent_tun_only_opt_in() {
+        for (mode, probe, enabled, active) in [
+            ("tun", false, json!(true), true),
+            ("tun", false, json!(false), false),
+            ("tun", false, json!("true"), false),
+            ("tun", true, json!(true), false),
+            ("system", false, json!(true), false),
+            ("proxy", false, json!(true), false),
+        ] {
+            let mut r = request();
+            r.settings["mode"] = json!(mode);
+            r.settings["regional"] = json!("off");
+            r.settings["gpsSpoofing"] = json!(!active);
+            r.settings["blockWebQuic"] = enabled;
+            let cfg = build(&r, Path::new("resources"), 12334, 12335, "secret", probe).unwrap();
+            let rules = cfg["route"]["rules"].as_array().unwrap();
+            let web = rules.iter().position(|v| v["protocol"] == json!(["quic"]));
+            assert_eq!(web.is_some(), active);
+            if let Some(i) = web {
+                assert!(rules[..i].iter().any(|r| r["action"] == "sniff"));
+                assert_eq!(
+                    rules[i],
+                    json!({
+                        "inbound":["v-tun"],"network":["udp"],"protocol":["quic"],
+                        "port":[443],"action":"reject"
+                    })
+                );
+                assert_eq!(cfg["route"]["final"], "v-selected");
+                assert_eq!(cfg["dns"]["final"], "v-dns");
+            }
         }
     }
     #[test]

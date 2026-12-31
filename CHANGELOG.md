@@ -4,6 +4,24 @@ All notable changes to Veloce Desktop are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.32] - 2026-12-31
+
+### Fixed
+
+- The GPS window now starts on a local waiting page. Its controls appear
+  after the browser confirms the location and page resume. Veloce tries
+  another installed browser if setup fails before the first confirmation.
+- The GPS window uses the local mixed proxy with HTTP CONNECT for HTTPS.
+  It opens Google Maps in the same tab on request. Normal browser sessions
+  and website permissions remain under the user's control.
+
+### Added
+
+- Settings shows the active browser and specific startup errors.
+- An optional VPN network setting rejects detected QUIC on UDP port 443
+  to let browsers retry over TCP when sites take too long to load.
+  Both this setting and GPS default to off.
+
 ## [0.3.31] - 2026-12-31
 
 ### Added

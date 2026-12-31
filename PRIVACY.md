@@ -46,7 +46,7 @@ computer. Network activity, including exit lookup and optional checks, is descri
 
 ## GPS Spoofing
 
-The switch is off by default. While enabled with a valid VPN exit, the local NMEA stream is readable by other processes on this computer. An optional Linux GeoClue socket can feed the system location service when separately configured. The local browser check reads location only on request, may display a real position if emulation fails, and does not transmit the sample. Sites you grant permission can read location. The temporary browser may make its own network requests and cache browsing data on disk. A forced exit can leave temporary files behind. Veloce does not store coordinates in the vault or forward the check result to its own server. See [GPS and cleanup](docs/GPS-Spoofing.md).
+The switch is off by default. While enabled with a valid VPN exit, the local NMEA stream is readable by other processes on this computer. An optional Linux GeoClue socket can feed the system location service when separately configured. The local browser check reads location only on request, may display a real position if emulation fails, and does not transmit the sample. Sites you grant permission can read location. The temporary browser may make its own network requests and cache browsing data on disk. A forced exit can leave temporary files behind. Veloce does not store coordinates in the vault or forward the check result to its own server. Selecting **Open Google Maps** in the temporary window requests Google Maps. The link includes neither the check result nor a referrer. The site can request its own location permission. See [GPS and cleanup](docs/GPS-Spoofing.md).
 
 ## Caveats
 
