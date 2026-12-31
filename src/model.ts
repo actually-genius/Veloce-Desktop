@@ -3013,6 +3013,7 @@ export function ensureExitLocation(
   key: string,
   fetchExit: () => Promise<ExitLocation | null>,
   delays: number[] = exitRetryDelays,
+  confirmDelay = 12000,
 ): void {
   if (!key || exitSession?.key === key) return;
   if (exitSession?.timer) clearTimeout(exitSession.timer);
@@ -3038,6 +3039,31 @@ export function ensureExitLocation(
         session.location = found;
         session.settled = true;
         notifyExit();
+        /*
+         * One confirmation re-lookup: a first answer can still
+         * describe the previous exit if it raced the server
+         * switch, and settling on it would pin GPS to the old
+         * city (e.g. Berlin after switching away). If the
+         * confirmation disagrees, it replaces the location and
+         * the native GPS outputs follow it live.
+         */
+        session.timer = setTimeout(async () => {
+          if (exitSession !== session) return;
+          let again: ExitLocation | null = null;
+          try {
+            again = await fetchExit();
+          } catch {}
+          if (exitSession !== session || !again?.countryCode) return;
+          const moved =
+            again.countryCode !== found.countryCode ||
+            Math.abs((again.latitude ?? 0) - (found.latitude ?? 0)) > 0.01 ||
+            Math.abs((again.longitude ?? 0) - (found.longitude ?? 0)) > 0.01;
+          if (moved) {
+            session.location = again;
+            notifyExit();
+          }
+        }, confirmDelay);
+        (session.timer as { unref?: () => void }).unref?.();
         return;
       }
       if (index + 1 < delays.length) attempt(index + 1);

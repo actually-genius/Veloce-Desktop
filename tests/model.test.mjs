@@ -1157,6 +1157,19 @@ test("exit location persists per connection, no refetch on remount/refocus", asy
   assert.equal(calls, 2);
   clearExitLocation();
 });
+test("exit location: confirmation re-lookup replaces a stale first answer", async () => {
+  const tick = () => new Promise((r) => setTimeout(r, 15));
+  const berlin = { ip: "", country: "Germany", countryCode: "DE", city: "Berlin", region: "", latitude: 52.52, longitude: 13.405 };
+  const kyiv = { ip: "", country: "Ukraine", countryCode: "UA", city: "Kyiv", region: "", latitude: 50.45, longitude: 30.52 };
+  let calls = 0;
+  clearExitLocation();
+  ensureExitLocation("9:ua", async () => (++calls === 1 ? berlin : kyiv), [0], 0);
+  await tick();
+  await tick();
+  assert.equal(calls, 2);
+  assert.equal(exitSnapshot().location.countryCode, "UA");
+  clearExitLocation();
+});
 test("exit location: stale result discarded, failure settles to globe", async () => {
   const tick = () => new Promise((r) => setTimeout(r, 15));
   const de = { ip: "", country: "Germany", countryCode: "DE", city: "", region: "" };

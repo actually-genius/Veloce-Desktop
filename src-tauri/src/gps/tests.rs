@@ -143,15 +143,22 @@ fn real_tcp_readers_stop_on_disable_switch_and_disconnect() {
     let mut c = subscribe(&g);
     g.tick();
     frame(&mut c);
+    // Server switch: the stale Berlin fix is invalidated at once
+    // (nothing is published while waiting), but the reader stays
+    // connected and follows the new exit without reconnecting.
+    g.invalidate();
+    assert_eq!(g.status(), json!({"state":"disconnected"}));
     g.connect(true, 12334);
-    closed(&mut c);
     assert_eq!(g.status(), json!({"state":"waiting"}));
-    lookup(&mut g, &berlin());
-    let mut d = subscribe(&g);
     g.tick();
-    frame(&mut d);
+    lookup(&mut g, &json!({"latitude":50.45,"longitude":30.52}));
+    g.tick();
+    let mut line = String::new();
+    c.read_line(&mut line).unwrap();
+    assert!(line.contains("5027.00000,N,03031.20000,E"), "{line}");
+    c.read_line(&mut line).unwrap();
     g.disconnect();
-    closed(&mut d);
+    closed(&mut c);
     assert!(g.feed.is_none());
 }
 #[test]

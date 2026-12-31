@@ -659,7 +659,9 @@ async fn connect(state: State<'_, Shared>, request: Request) -> Result<()> {
     app.cancel.store(false, Ordering::SeqCst);
     blocking(move || {
         let mut lock = app.session.lock().map_err(err)?;
-        app.gps.lock().map_err(err)?.disconnect();
+        // Invalidate the old GPS fix immediately, but keep its
+        // outputs alive so they follow the new exit on a switch.
+        app.gps.lock().map_err(err)?.invalidate();
         Proxy::restore(&app.vault.base)?;
         // Reconnect/switch replaces the old LAN forwarding listener too,
         // even if the new connection fails or sharing is now disabled.

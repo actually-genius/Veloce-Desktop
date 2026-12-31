@@ -135,7 +135,7 @@ export function GpsDetails({
       {status.geoClue && <p>{t(geoMessages[status.geoClue])}</p>}
       <p>
         {t(
-          "Allow location on trusted sites. This temporary window closes on GPS off, disconnect or server change. Save your work first.",
+          "Allow location on trusted sites. This temporary window closes on GPS off or disconnect, and follows server changes automatically. Save your work first.",
         )}
       </p>
       <button className="subtle" onClick={change} disabled={pending}>
@@ -184,7 +184,7 @@ export function GoogleBrowserActions({ t }: { t: T }) {
     <div className="gpsDetails gpsExternal">
       <p>
         {t(
-          "Google may block sign-in in the GPS window. These links use your default browser without the GPS override. Allowing location there can reveal your real position.",
+          "Google blocks sign-in in the simulated GPS window, so use these buttons instead: they open your default browser without the GPS override. Allowing location there can reveal your real position.",
         )}
       </p>
       <div className="gpsExternalActions">

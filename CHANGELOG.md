@@ -4,6 +4,20 @@ All notable changes to Veloce Desktop are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- GPS spoofing now follows server switches: the previous exit fix is
+  invalidated immediately, the exit lookup re-runs (with one
+  confirmation re-lookup so a stale first answer cannot pin the old
+  city), and the open GPS browser window and NMEA feed update to the
+  new exit live instead of closing or staying on the old location.
+- The GPS browser reports 25 m nominal accuracy instead of 5,000 m,
+  so Maps zooms to the exit point like the Android mock location
+  instead of showing a city-sized circle. Coordinates remain the
+  approximate IP-exit position.
+
 ## [0.3.33] - 2026-12-31
 
 ### Added
