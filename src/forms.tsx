@@ -3718,6 +3718,19 @@ export function Settings({
                       </button>
                     </Label>
                   ))}
+                  <Label title={t("Contributors")}>
+                    <button
+                      className="link"
+                      onClick={() =>
+                        open(
+                          "https://github.com/frank-vpl/Veloce-Desktop/graphs/contributors",
+                        )
+                      }
+                    >
+                      {t("Contributors")}
+                      <ArrowUpRight size={15} />
+                    </button>
+                  </Label>
                 </>,
               )}
             </>

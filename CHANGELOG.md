@@ -30,6 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
   instead of SMIL repaint, half the earth dots, no floaty/filter repaint,
   lighter backdrop blur, and it pauses while the window is hidden. The
   Motion setting now hints to turn it off for low GPU usage.
+- Settings → About now has a Contributors button opening the GitHub
+  contributors graph in the system browser.
 
 - Settings now opens Google sign-in and signed-in Maps in the default browser.
   The temporary GPS window remains available for signed-out Maps use.
