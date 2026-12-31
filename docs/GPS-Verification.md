@@ -1,5 +1,30 @@
 # GPS verification report
 
+## 0.3.32 working build, 31 December 2026
+
+This revision starts from [0.3.31 at 627eabb](https://github.com/frank-vpl/Veloce-Desktop/tree/627eabbe775855c90d1a46c5a31175f9c02f14b4). The screenshot showed a valid exit and a generic setup error. Neither the underlying browser error nor the cause of the blank regular-browser page could be recovered from that message.
+
+| Check on Debian 13 x86-64 | Result |
+| --- | --- |
+| Frontend | 53 Node tests passed. TypeScript and the production Vite build passed. |
+| UI in Chromium 156.0.8078.79 headless shell | The built Settings page with fixture IPC passed in seven languages, including startup errors and retry. The local waiting page exposed no buttons, refreshed to the confirmed page and kept Persian selected. The Maps link stayed in the same tab, omitted coordinates and did not send a referrer. A separate local proxy recorded CONNECT to www.google.com on port 443 and deliberately stopped the request there. |
+| Native modules | A standalone Rust harness importing the project GPS, routing and Aether modules passed 38 tests, including two real Chromium tests. A filesystem GeoClue socket test was excluded after a host permission failure. The two real browser tests also passed five consecutive repeat runs. |
+| Browser observations | The native tests read a synthetic fix from both geolocation APIs in two tabs, tried an unavailable executable before a working browser, closed and reopened profiles, exercised a timeout and stopped the child on GPS off. A fixture with missing or rejected acknowledgements never published the controls. |
+| Live Google Maps | A separate test harness relayed the native browser's inherited pipes to observe an isolated Chromium process. It opened the Persian page, followed its Maps link, observed the Google Maps title, search input and map canvases, then verified the synthetic position (−33.875, 151.2, nominal accuracy 5,000 m) through the page's geolocation API. The final build's flow passed twice. This used the test network's HTTP proxy and a temporary browser trust store containing the host's trusted proxy CA. A location grant was made only in the disposable test profile. The shipped code does not grant sites permission. |
+| TUN compatibility | Configuration tests covered the optional QUIC reject rule, strict opt-in, TUN-only operation and unchanged DNS and final route. The pinned Hiddify library accepted the rule at configuration parsing. The host denied Netlink socket creation before service startup. No real VPN traffic or browser fallback over that TUN was verified. |
+| Platform checks | Release builds for Windows GNU x86 and x64 completed. Windows package tests passed (8). GPS, routing and Aether modules and tests passed Rust type checking for Windows x86 and x64 and macOS Intel and Apple Silicon. Windows runtime, installer execution, macOS runtime, managed browser policies and the reporting user's VPN network were not tested. |
+
+The browser executable used in this restricted test container was a headless shell with test-only launch options. Production browser launches keep normal sandbox and certificate checks. The native tests never rely on a remote browser debugging port.
+
+### Manual Windows verification
+
+1. Run the package matching the OS. Use a standard Chrome, Chromium or Edge installation. Connect in TUN mode with GPS initially off and record whether ordinary browsing works.
+2. Enable GPS and wait for an exit. Open the GPS window, confirm the browser name and compare **Check location** with the reported exit. Select **Open Google Maps** and allow the site when requesting **Your location**.
+3. Close the window and reopen it several times. Confirm that a normal close returns to idle. Disconnect while a window is starting and check that no alternative launches.
+4. For a stalled ordinary browser, compare a fresh load with **Block web QUIC in VPN mode** off and on, using the same server. Wait for reconnection after each change. Leave the switch off if the result is unchanged.
+
+## Earlier GPS implementation
+
 The source is based on [Veloce Desktop 0.3.30 at 32a27f4](https://github.com/frank-vpl/Veloce-Desktop/tree/32a27f4e2e22552776bc1ae3fd6d5900f79fec37). The behavior reference was [Android GPS Spoofing at 046498a](https://github.com/frank-vpl/Veloce/blob/046498a061de4949763bca43e31d4bb0da3d52ec/docs/GPS-Spoofing.md). The desktop outputs and the optional GeoClue setup are described in [the guide](GPS-Spoofing.md).
 
 **Coverage is partial.** No production VPN endpoint was used. The testing host was Debian 13 x86_64 with Rust 1.101.0, Node 24.24.0 and Chromium Headless Shell 156.0.8078.79. No release or CI run was published.

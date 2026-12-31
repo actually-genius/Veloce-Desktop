@@ -106,6 +106,7 @@ export const defaults: Obj = {
    */
   webrtc: "proxy",
   gpsSpoofing: false,
+  blockWebQuic: false,
   target: DEFAULT_TEST_URL,
   timeout: 8,
   /*
@@ -2800,6 +2801,7 @@ export function normalizeSettings(stored: Obj | undefined): Obj {
   const settings = { ...defaults, ...(stored || {}) };
   // Only an explicit boolean in the local vault counts as opt-in.
   settings.gpsSpoofing = stored?.gpsSpoofing === true;
+  settings.blockWebQuic = stored?.blockWebQuic === true;
   if (!settings.target || settings.target === LEGACY_TEST_URL) {
     settings.target = DEFAULT_TEST_URL;
   }
@@ -2894,6 +2896,7 @@ export const tunnelSettingKeys = [
   "fragmentDelay",
   "log",
   "webrtc",
+  "blockWebQuic",
   "hold",
   "customRules",
 ];

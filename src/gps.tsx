@@ -15,7 +15,8 @@ type GpsStatus =
       port?: number;
       clients?: number;
       geoClue?: "streaming" | "listening" | "failed";
-      browser: "idle" | "starting" | "ready" | "failed" | "unavailable";
+      browser: keyof typeof browserMessages;
+      browserName?: string;
     };
 
 const messages = {
@@ -36,7 +37,12 @@ const browserMessages = {
   idle: "",
   starting: "Waiting for browser confirmation…",
   ready: "Location override confirmed in the temporary browser.",
-  failed: "Browser setup failed. The override is unconfirmed.",
+  launch: "Could not start the browser. Check the installation and temporary folder.",
+  timeout: "The browser did not confirm the location in time. Close it and retry.",
+  pipe: "Lost the browser connection. Check whether browser policy allows DevTools.",
+  rejected: "The browser rejected GPS setup. Check its version and DevTools policy.",
+  protocol: "Unexpected browser response. Update the browser and retry.",
+  exited: "The GPS browser exited unexpectedly. Reopen it to try again.",
   unavailable: "Install Chrome, Chromium or Edge in its standard location.",
 };
 
@@ -139,6 +145,11 @@ export function GpsDetails({
         role="status"
         className={status.browser === "ready" ? "gpsConfirmed" : ""}
       >
+        {status.browserName && (
+          <>
+            <bdi dir="ltr">{status.browserName}</bdi> ·{" "}
+          </>
+        )}
         {t(browserMessages[status.browser])}
       </p>
     </div>

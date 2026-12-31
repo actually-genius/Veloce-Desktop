@@ -109,3 +109,15 @@ test("GPS settings, actions, status and check page cover all seven languages", (
         assert.ok(locales[lang][key]?.trim(), lang + " " + key);
   }
 });
+
+test("web QUIC compatibility is opt-in and independent from GPS", () => {
+  for (const value of [undefined, null, false, "true", 1, {}]) {
+    assert.equal(normalizeSettings({ blockWebQuic: value }).blockWebQuic, false);
+  }
+  const enabled = normalizeSettings({ blockWebQuic: true });
+  assert.equal(enabled.blockWebQuic, true);
+  assert.equal(enabled.gpsSpoofing, false);
+  assert.equal(resetSettings(enabled).blockWebQuic, false);
+  assert.equal(isTunnelSetting("blockWebQuic"), true);
+  assert.equal(normalizeSettings({ gpsSpoofing: true }).blockWebQuic, false);
+});

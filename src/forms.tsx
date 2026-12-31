@@ -3292,6 +3292,11 @@ export function Settings({
                     system: "System",
                     gvisor: "gVisor",
                   })}
+                  {toggle(
+                    "blockWebQuic",
+                    "Block web QUIC in VPN mode",
+                    "Try this if Maps or other sites keep loading. Rejects QUIC on UDP port 443 in the tunnel so browsers can retry over TCP. Reconnects the VPN.",
+                  )}
                   {input("mtu", "VPN MTU · 1280–9000", 1280, 9000)}
                   {input("port", "Mixed port", 1024, 65535)}
                   {input("proxyPort", "Proxy port · 1024–65535", 1024, 65535)}

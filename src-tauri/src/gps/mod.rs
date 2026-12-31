@@ -8,6 +8,7 @@ mod pipe;
 use browser::{Browser, Health};
 use nmea::Feed;
 use serde_json::{json, Value};
+use std::{collections::VecDeque, path::PathBuf};
 
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct Point {
@@ -57,6 +58,9 @@ pub struct Controller {
     geoclue: Option<std::io::Result<geoclue::Source>>,
     browser: Option<Browser>,
     browser_state: &'static str,
+    browser_name: &'static str,
+    alternatives: VecDeque<PathBuf>,
+    browser_lang: String,
     retry_ticks: u8,
 }
 impl Controller {
@@ -77,8 +81,7 @@ impl Controller {
         {
             self.geoclue = None;
         }
-        self.browser = None;
-        self.browser_state = "idle";
+        self.close_browser();
         self.retry_ticks = 0;
     }
     pub fn disconnect(&mut self) {
@@ -158,41 +161,55 @@ impl Controller {
             }
         }
         if let Some(browser) = &mut self.browser {
-            self.browser_state = match browser.poll() {
-                Health::Starting => "starting",
-                Health::Ready => "ready",
-                Health::Closed => {
+            let health = browser.poll();
+            // The very first success ends fallback, even if a tab has
+            // already closed or another has been opened between ticks.
+            if browser.confirmed() {
+                self.alternatives.clear();
+            }
+            match health {
+                Health::Starting => self.browser_state = "starting",
+                Health::Ready => self.browser_state = "ready",
+                Health::Closed => self.close_browser(),
+                Health::Failed(reason) => {
                     self.browser = None;
-                    "idle"
+                    self.try_next(reason);
                 }
-                Health::Failed => {
-                    self.browser = None;
-                    "failed"
+            }
+        }
+    }
+    fn close_browser(&mut self) {
+        self.alternatives.clear();
+        self.browser = None;
+        self.browser_name = "";
+        self.browser_state = "idle";
+    }
+    fn try_next(&mut self, reason: &'static str) {
+        let Some((point, port)) = self.target() else {
+            self.close_browser();
+            return;
+        };
+        self.browser_state = reason;
+        while let Some(path) = self.alternatives.pop_front() {
+            self.browser_name = browser::label(&path);
+            match Browser::open(&path, point, port, &self.browser_lang) {
+                Ok(browser) => {
+                    self.browser = Some(browser);
+                    self.browser_state = "starting";
+                    break;
                 }
-            };
+                Err(_) => self.browser_state = "launch",
+            }
         }
     }
     pub fn browser(&mut self, open: bool, lang: &str) {
         if !open {
-            self.browser = None;
-            self.browser_state = "idle";
-            return;
-        }
-        let Some((point, port)) = self.target() else {
-            return;
-        };
-        if self.browser.is_some() {
-            return;
-        }
-        match Browser::open(point, port, lang) {
-            Ok(browser) => {
-                self.browser = Some(browser);
-                self.browser_state = "starting";
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                self.browser_state = "unavailable"
-            }
-            Err(_) => self.browser_state = "failed",
+            self.close_browser();
+        } else if self.target().is_some() && self.browser.is_none() {
+            self.browser_name = "";
+            self.browser_lang = lang.chars().take(8).collect();
+            self.alternatives = browser::installed();
+            self.try_next("unavailable");
         }
     }
     pub fn status(&self) -> Value {
@@ -214,6 +231,9 @@ impl Controller {
             status["latitude"] = json!(p.latitude);
             status["longitude"] = json!(p.longitude);
             status["browser"] = json!(self.browser_state);
+            if !self.browser_name.is_empty() {
+                status["browserName"] = json!(self.browser_name);
+            }
             #[cfg(target_os = "linux")]
             if let Some(source) = &self.geoclue {
                 status["geoClue"] = json!(match source {

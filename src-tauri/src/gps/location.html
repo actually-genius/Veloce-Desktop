@@ -7,28 +7,41 @@
 <style>
 :root{color-scheme:dark;font:17px/1.6 system-ui,sans-serif}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#10131f;color:#f6f7ff}
-main{width:min(90%,32rem);margin-block:2rem}h1{font-size:clamp(1.6rem,6vw,2.4rem);line-height:1.2}
-p{color:#c3cade}b{color:#b4a5ff;letter-spacing:.08em}button{font:inherit;border:0;border-radius:.7rem;padding:.65rem 1.15rem;background:#b9afff;color:#16122c;font-weight:600;cursor:pointer}
-button:disabled{opacity:.6}output{display:block;color:#9be2ca;margin-block:1rem;font-variant-numeric:tabular-nums}
+main{width:min(88%,34rem);margin-block:2rem}h1{font-size:clamp(1.6rem,6vw,2.4rem);line-height:1.2}
+p{color:#c3cade}b{color:#b4a5ff;letter-spacing:.08em}button,a{display:inline-block;font:inherit;border:0;border-radius:.7rem;padding:.65rem 1.15rem;background:#b9afff;color:#16122c;font-weight:600;cursor:pointer;text-decoration:none}
+button:disabled{opacity:.6}a{background:#2e3453;color:#f6f7ff}a:hover,button:hover{filter:brightness(1.16)}
+output{display:block;color:#9be2ca;margin-block:1rem;font-variant-numeric:tabular-nums}
+section{border-block-start:1px solid #373c58;margin-block-start:1.3rem;padding-block-start:.4rem}section p{font-size:.94rem}
 </style>
-<main><b>VELOCE · GPS</b><h1></h1><p></p><button type="button"></button><output aria-live="polite"></output></main>
+<main>
+  <b>VELOCE · GPS</b>
+  <h1></h1><p></p>
+  <button type="button"></button>
+  <output aria-live="polite"></output>
+  <section>
+    <p></p>
+    <a href="https://www.google.com/maps/" rel="noreferrer" referrerpolicy="no-referrer"></a>
+  </section>
+</main>
 <script>
 const texts = {
- en:["Check this browser’s location","Allow location to read a fresh sample here. Compare it with Veloce. If the override fails, your real location may appear. This page sends nothing. Use the address bar to browse. This temporary window closes when the VPN or GPS stops.","Check location","Location unavailable or permission denied."],
- fa:["بررسی موقعیت این مرورگر","با اجازهٔ شما یک نمونهٔ تازه خوانده می‌شود. آن را با مختصات Veloce مقایسه کنید. اگر شبیه‌سازی ناموفق باشد ممکن است موقعیت واقعی نمایش داده شود. این صفحه داده‌ای ارسال نمی‌کند. برای وب‌گردی از نوار آدرس استفاده کنید. با توقف VPN یا GPS این پنجرهٔ موقت بسته می‌شود.","بررسی موقعیت","موقعیت در دسترس نیست یا اجازه داده نشده است."],
- ar:["تحقق من موقع هذا المتصفح","اسمح بقراءة موقع جديد وقارنه بإحداثيات Veloce. قد يظهر موقعك الحقيقي عند فشل المحاكاة. لا ترسل هذه الصفحة أي بيانات. استخدم شريط العنوان للتصفح. تغلق النافذة عند إيقاف VPN أو GPS.","تحقق من الموقع","الموقع غير متاح أو لم تمنح الإذن."],
- de:["Browserstandort prüfen","Erlaube eine aktuelle Ortung und vergleiche sie mit Veloce. Falls die Simulation fehlschlägt, kann dein echter Standort erscheinen. Diese Seite sendet keine Daten. Surfe über die Adressleiste. Das Fenster schließt sich, sobald VPN oder GPS stoppt.","Standort prüfen","Standort nicht verfügbar oder Zugriff verweigert."],
- ru:["Проверка местоположения браузера","Разрешите определение местоположения и сравните результат с Veloce. При сбое может отобразиться ваше реальное местоположение. Страница ничего не отправляет. Вводите адреса в адресную строку. Окно закроется при отключении VPN или GPS.","Проверить местоположение","Нет данных или доступ запрещён."],
- tr:["Tarayıcı konumunu kontrol et","Konuma izin verip güncel sonucu Veloce ile karşılaştırın. Simülasyon başarısız olursa gerçek konumunuz görünebilir. Bu sayfa veri göndermez. Gezinmek için adres çubuğunu kullanın. VPN veya GPS durduğunda bu pencere kapanır.","Konumu kontrol et","Konum kullanılamıyor veya izin verilmedi."],
- zh:["检查浏览器位置","允许读取当前位置并与 Veloce 的坐标对比。模拟失败时可能显示真实位置。本页不会发送任何数据。请使用地址栏浏览网页。关闭 VPN 或 GPS 后，此临时窗口将自动关闭。","检查位置","位置不可用或权限被拒绝。"]
+ en:["Check this browser’s location","Allow location and compare the result with Veloce. If the check fails, your real location may be visible. This check stays on this device.","Check location","Location unavailable or permission denied.","Open Google Maps","In Maps, click Your location and allow location access. This window closes when GPS or the VPN stops."],
+ fa:["بررسی موقعیت مرورگر","اجازهٔ دسترسی به موقعیت را بدهید و نتیجه را با Veloce مقایسه کنید. اگر شبیه‌سازی ناموفق باشد، ممکن است موقعیت واقعی دیده شود. این بررسی روی همین دستگاه انجام می‌شود.","بررسی موقعیت","موقعیت در دسترس نیست یا اجازه داده نشده است.","باز کردن Google Maps","در نقشه روی «موقعیت شما» بزنید و به سایت اجازهٔ دسترسی به موقعیت بدهید. با توقف GPS یا VPN این پنجره بسته می‌شود."],
+ ar:["تحقق من موقع المتصفح","اسمح بتحديد الموقع وقارنه بإحداثيات Veloce. إذا فشلت المحاكاة فقد يظهر موقعك الحقيقي. يبقى الفحص على جهازك.","تحقق من الموقع","الموقع غير متاح أو لم تمنح الإذن.","فتح خرائط Google","في الخرائط اضغط على «موقعك» واسمح بالوصول إلى الموقع. تغلق النافذة عند إيقاف GPS أو VPN."],
+ de:["Browserstandort prüfen","Erlaube die Ortung und vergleiche das Ergebnis mit Veloce. Falls die Simulation fehlschlägt, kann dein echter Standort erscheinen. Die Prüfung bleibt auf deinem Gerät.","Standort prüfen","Standort nicht verfügbar oder Zugriff verweigert.","Google Maps öffnen","Klicke in Maps auf „Mein Standort“ und erlaube den Standortzugriff. Das Fenster schließt sich, sobald VPN oder GPS stoppt."],
+ ru:["Местоположение браузера","Разрешите определение местоположения и сравните результат с Veloce. При сбое может отобразиться ваше реальное местоположение. Проверка выполняется на устройстве.","Проверить местоположение","Нет данных или доступ запрещён.","Открыть Google Карты","Нажмите «Моё местоположение» на карте и разрешите доступ к геоданным. При отключении VPN или GPS окно закроется."],
+ tr:["Tarayıcı konumunu kontrol et","Konuma izin verip sonucu Veloce ile karşılaştırın. Simülasyon başarısız olursa gerçek konumunuz görünebilir. Bu kontrol cihazınızda yapılır.","Konumu kontrol et","Konum kullanılamıyor veya izin verilmedi.","Google Haritalar’ı aç","Haritada Konumunuz düğmesine basın ve konum erişimine izin verin. VPN veya GPS durduğunda bu pencere kapanır."],
+ zh:["检查浏览器位置","请允许定位并与 Veloce 的坐标对比。模拟失败时可能显示真实位置。检查仅在本机进行。","检查位置","位置不可用或权限被拒绝。","打开 Google 地图","在地图中点击“我的位置”并允许访问位置。关闭 GPS 或 VPN 后，此窗口将自动关闭。"]
 };
 const lang = location.hash.slice(1);
-const [title, info, label, error] = Object.prototype.hasOwnProperty.call(texts,lang) ? texts[lang] : texts.en;
+const [title, info, label, error, maps, hint] = Object.prototype.hasOwnProperty.call(texts,lang) ? texts[lang] : texts.en;
 document.documentElement.lang = lang;
 document.documentElement.dir = ["fa","ar"].includes(lang) ? "rtl" : "ltr";
 const button = document.querySelector("button"), output = document.querySelector("output");
 document.querySelector("h1").textContent=title;
 document.querySelector("p").textContent=info;
+document.querySelector("section p").textContent=hint;
+document.querySelector("a").textContent=maps;
 button.textContent=label;
 button.onclick=()=>{
   button.disabled=true;
