@@ -26,6 +26,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 - The Iran flag in the server list now uses the same 4:3 aspect as the
   other flags instead of a square asset that rendered cropped.
+- Home overview animation uses less GPU: compositor transform rotation
+  instead of SMIL repaint, half the earth dots, no floaty/filter repaint,
+  lighter backdrop blur, and it pauses while the window is hidden. The
+  Motion setting now hints to turn it off for low GPU usage.
 
 - Settings now opens Google sign-in and signed-in Maps in the default browser.
   The temporary GPS window remains available for signed-out Maps use.

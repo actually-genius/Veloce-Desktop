@@ -4,7 +4,7 @@
  * Presentational only: the dotted-earth backdrop, country flags, the
  * traffic graph and the up/down metrics. No state or backend calls.
  */
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, Globe2, Timer } from "lucide-react";
 import dots from "./earth.json";
 import { flag, bytes } from "./model";
@@ -14,8 +14,20 @@ export const Earth = memo(function Earth({
 }: {
   motion?: boolean;
 }) {
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    const onVis = () => setHidden(document.hidden);
+    onVis();
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
   return (
-    <svg className="earth" viewBox="0 0 640 520" fill="none" aria-hidden>
+    <svg
+      className={"earth" + (hidden ? " earthPaused" : "")}
+      viewBox="0 0 640 520"
+      fill="none"
+      aria-hidden
+    >
       <defs>
         <radialGradient id="sphere" cx=".62" cy=".35" r=".7">
           <stop stopColor="#9385ff" stopOpacity=".04" />
@@ -42,17 +54,7 @@ export const Earth = memo(function Earth({
           stroke="url(#edge)"
           strokeWidth="1.5"
         />
-        <g>
-          {motion && (
-            <animateTransform
-              attributeName="transform"
-              type="rotate"
-              from="0 250 250"
-              to="360 250 250"
-              dur="45s"
-              repeatCount="indefinite"
-            />
-          )}
+        <g className={motion ? "earthSpin" : undefined}>
           <g stroke="url(#edge)" opacity=".37">
           {[85, 160, 217].map((rx) => (
             <ellipse key={rx} cx="250" cy="250" rx={rx} ry="248" />
@@ -68,15 +70,17 @@ export const Earth = memo(function Earth({
           ))}
         </g>
         <g fill="url(#mesh)">
-          {dots.map(([x, y, a], i) => (
-            <circle
-              key={i}
-              cx={x}
-              cy={y}
-              r={1.18 + a * 1.35}
-              opacity={a * 0.79}
-            />
-          ))}
+          {dots
+            .filter((_, i) => i % 2 === 0)
+            .map(([x, y, a], i) => (
+              <circle
+                key={i}
+                cx={x}
+                cy={y}
+                r={1.45 + a * 1.6}
+                opacity={a * 0.79}
+              />
+            ))}
           </g>
         </g>
       </g>

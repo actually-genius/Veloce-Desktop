@@ -3362,7 +3362,7 @@ export function Settings({
                     lagoon: "Lagoon",
                     rose: "Rose",
                   })}
-                  {toggle("motion", "Motion")}
+                  {toggle("motion", "Motion", "Turn off for low GPU usage")}
                 </>,
               )}
               {group(
