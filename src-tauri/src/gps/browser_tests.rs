@@ -21,13 +21,44 @@ fn waits_for_matching_ack_before_resuming_each_page() {
         .filter(|m| !m.is_empty())
         .map(|m| serde_json::from_slice::<Value>(m).unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(msgs[0]["params"]["accuracy"], 5000.0);
+    assert_eq!(msgs[0]["params"]["accuracy"], ACCURACY_METERS);
     assert_eq!(msgs[1]["method"], "Emulation.setGeolocationOverride");
     assert_eq!(msgs[2]["sessionId"], "second");
     assert_eq!(msgs[2]["method"], "Runtime.runIfWaitingForDebugger");
     assert!(p
         .handle(&mut out, &json!({"id":1,"sessionId":"second","result":{}}))
         .is_err());
+}
+#[test]
+fn point_updates_live_and_clear_never_resumes_a_page_twice() {
+    let mut p = Protocol::new(Point::new(52.52, 13.405).unwrap(), None);
+    let mut out = Vec::new();
+    p.handle(&mut out, &attachment("tab")).unwrap();
+    p.handle(&mut out, &json!({"id":1,"sessionId":"tab","result":{}}))
+        .unwrap();
+    out.clear();
+    // Server switch: the open tab gets the new exit in place.
+    p.set_point(&mut out, Point::new(50.45, 30.52)).unwrap();
+    let msgs = out
+        .split(|b| *b == 0)
+        .filter(|m| !m.is_empty())
+        .map(|m| serde_json::from_slice::<Value>(m).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0]["method"], "Emulation.setGeolocationOverride");
+    assert_eq!(msgs[0]["params"]["latitude"], 50.45);
+    assert_eq!(msgs[0]["params"]["accuracy"], ACCURACY_METERS);
+    // Its ack must not resume the already-running page again.
+    out.clear();
+    p.handle(&mut out, &json!({"id":2,"sessionId":"tab","result":{}}))
+        .unwrap();
+    assert!(out.is_empty());
+    // Switching again first clears the stale override.
+    p.set_point(&mut out, None).unwrap();
+    assert!(String::from_utf8_lossy(&out).contains("clearGeolocationOverride"));
+    // A tab attaching while cleared is resumed with no override.
+    p.handle(&mut out, &attachment("new")).unwrap();
+    assert!(String::from_utf8_lossy(&out).contains("clearGeolocationOverride"));
 }
 #[test]
 fn rejected_and_detached_targets_do_not_report_success() {
@@ -110,7 +141,7 @@ fn real_browser_reads_position_in_two_tabs() {
         if let Ok((s, _)) = listener.accept() {
             if let Some(sample) = serve(s) {
                 assert!(
-                    sample.ends_with("/-33.875,151.2,5000"),
+                    sample.ends_with("/-33.875,151.2,25"),
                     "Unexpected fix {sample}"
                 );
                 samples.insert(sample);
@@ -123,7 +154,7 @@ fn real_browser_reads_position_in_two_tabs() {
     for tab in ["one", "two"] {
         for method in ["get", "watch"] {
             assert!(
-                samples.contains(&format!("{tab}/{method}/-33.875,151.2,5000")),
+                samples.contains(&format!("{tab}/{method}/-33.875,151.2,25")),
                 "Missing observation {samples:?}"
             );
         }

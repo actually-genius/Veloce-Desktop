@@ -40,6 +40,11 @@ impl Point {
         label
     }
 }
+/// Nominal accuracy reported to the GPS browser. The coordinates are
+/// still the approximate IP-exit position, but a small radius makes
+/// Maps zoom to the point itself instead of a city-sized circle,
+/// matching how the Android mock location presents on the map.
+pub const ACCURACY_METERS: f64 = 25.0;
 pub fn consent(store: &Value) -> bool {
     store["settings"]["gpsSpoofing"].as_bool() == Some(true)
 }
@@ -57,6 +62,8 @@ pub struct Controller {
     #[cfg(target_os = "linux")]
     geoclue: Option<std::io::Result<geoclue::Source>>,
     browser: Option<Browser>,
+    browser_port: Option<u16>,
+    browser_wanted: bool,
     browser_state: &'static str,
     browser_name: &'static str,
     alternatives: VecDeque<PathBuf>,
@@ -72,6 +79,7 @@ impl Controller {
         if enabled {
             self.start_feed();
         } else {
+            self.browser_wanted = false;
             self.stop_outputs();
         }
     }
@@ -91,12 +99,36 @@ impl Controller {
         self.point = None;
         self.tries = 0;
         self.missing = false;
+        self.browser_wanted = false;
         self.stop_outputs();
     }
+    /// A reconnect/server switch is starting: drop the stale fix at
+    /// once so the old exit is never served for the new tunnel, but
+    /// keep the NMEA feed and GPS browser alive so they can follow
+    /// the new exit without the user reopening anything.
+    pub fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.connected = false;
+        self.tunnel_port = None;
+        self.point = None;
+        self.tries = 0;
+        self.missing = false;
+        if let Some(browser) = &self.browser {
+            browser.clear_point();
+        }
+    }
     pub fn connect(&mut self, tun: bool, port: u16) {
-        self.disconnect();
+        self.invalidate();
         self.connected = true;
         self.tunnel_port = tun.then_some(port);
+        if !tun {
+            self.browser_wanted = false;
+            self.stop_outputs();
+        } else if self.browser.is_some() && self.browser_port != Some(port) {
+            // The open window proxies through the old mixed port;
+            // reopen it on the new port once the new fix lands.
+            self.close_browser();
+        }
     }
     // Covers reconnects on the same host/port as well as overlapping lookups.
     pub fn begin_lookup(&mut self) -> u64 {
@@ -118,10 +150,26 @@ impl Controller {
         let point = Point::parse(exit);
         self.missing = point.is_none() && (!exit.is_null() || self.tries >= 5);
         if point != self.point {
-            self.stop_outputs();
             self.point = point;
+            if let Some(browser) = &self.browser {
+                match point {
+                    Some(p) => browser.set_point(p),
+                    None => browser.clear_point(),
+                }
+            }
         }
         self.start_feed();
+        if point.is_some()
+            && self.browser_wanted
+            && self.browser.is_none()
+            && self.target().is_some()
+        {
+            self.alternatives = browser::installed();
+            self.try_next("unavailable");
+            if self.browser.is_none() {
+                self.browser_wanted = false;
+            }
+        }
         true
     }
     fn target(&self) -> Option<(Point, u16)> {
@@ -170,10 +218,17 @@ impl Controller {
             match health {
                 Health::Starting => self.browser_state = "starting",
                 Health::Ready => self.browser_state = "ready",
-                Health::Closed => self.close_browser(),
+                Health::Closed => {
+                    self.browser_wanted = false;
+                    self.close_browser();
+                }
                 Health::Failed(reason) => {
                     self.browser = None;
+                    self.browser_port = None;
                     self.try_next(reason);
+                    if self.browser.is_none() {
+                        self.browser_wanted = false;
+                    }
                 }
             }
         }
@@ -181,6 +236,7 @@ impl Controller {
     fn close_browser(&mut self) {
         self.alternatives.clear();
         self.browser = None;
+        self.browser_port = None;
         self.browser_name = "";
         self.browser_state = "idle";
     }
@@ -195,6 +251,7 @@ impl Controller {
             match Browser::open(&path, point, port, &self.browser_lang) {
                 Ok(browser) => {
                     self.browser = Some(browser);
+                    self.browser_port = Some(port);
                     self.browser_state = "starting";
                     break;
                 }
@@ -204,8 +261,10 @@ impl Controller {
     }
     pub fn browser(&mut self, open: bool, lang: &str) {
         if !open {
+            self.browser_wanted = false;
             self.close_browser();
         } else if self.target().is_some() && self.browser.is_none() {
+            self.browser_wanted = true;
             self.browser_name = "";
             self.browser_lang = lang.chars().take(8).collect();
             self.alternatives = browser::installed();

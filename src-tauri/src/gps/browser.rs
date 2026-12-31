@@ -1,6 +1,6 @@
 //! A browser with its own disposable profile. Website permissions stay
 //! under browser control. Only the native exit lookup supplies coordinates.
-use super::{pipe, Point};
+use super::{pipe, Point, ACCURACY_METERS};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -105,6 +105,7 @@ pub(super) struct Browser {
 }
 enum Event {
     Message(Value),
+    Point(Option<Point>),
     End,
     Malformed,
     Close,
@@ -212,6 +213,16 @@ impl Browser {
             })?;
         Ok(owner)
     }
+    /// Follow a server switch live: push the new exit coordinates
+    /// into every open tab instead of closing the window.
+    pub fn set_point(&self, point: Point) {
+        let _ = self.stop.try_send(Event::Point(Some(point)));
+    }
+    /// Drop the override while a switch is in flight so no tab can
+    /// keep reporting the previous exit.
+    pub fn clear_point(&self) {
+        let _ = self.stop.try_send(Event::Point(None));
+    }
     pub fn confirmed(&self) -> bool {
         self.progress.lock().map_or(true, |p| p.confirmed)
     }
@@ -288,7 +299,7 @@ fn read_messages(input: PipeReader, tx: &mpsc::SyncSender<Event>) -> io::Result<
 // One request ID per operation. Resume a page only after acknowledgement
 // of the override for that specific page session.
 struct Protocol {
-    point: Point,
+    point: Option<Point>,
     next: u64,
     pending: HashMap<u64, (String, &'static str, Instant)>,
     pages: HashSet<String>,
@@ -298,7 +309,7 @@ struct Protocol {
 impl Protocol {
     fn new(point: Point, #[cfg(test)] test: Option<TestPage>) -> Self {
         Self {
-            point,
+            point: Some(point),
             next: 0,
             pending: HashMap::new(),
             pages: HashSet::new(),
@@ -353,6 +364,7 @@ impl Protocol {
         while let Ok(event) = receive.recv() {
             match event {
                 Event::Close => return self.send(&mut out, "", "Browser.close", json!({})),
+                Event::Point(point) => self.set_point(&mut out, point)?,
                 Event::Malformed => return Err(io::ErrorKind::InvalidData.into()),
                 Event::End => {
                     return if progress.lock().is_ok_and(|p| p.confirmed) && self.pages.is_empty() {
@@ -384,6 +396,24 @@ impl Protocol {
         }
         Ok(())
     }
+    fn send_override(&mut self, out: &mut impl Write, sid: &str) -> io::Result<()> {
+        match self.point {
+            Some(p) => self.send(out, sid, "Emulation.setGeolocationOverride", json!({
+                "latitude":p.latitude,"longitude":p.longitude,"accuracy":ACCURACY_METERS
+            })),
+            None => self.send(out, sid, "Emulation.clearGeolocationOverride", json!({})),
+        }
+    }
+    fn set_point(&mut self, out: &mut impl Write, point: Option<Point>) -> io::Result<()> {
+        if self.point == point {
+            return Ok(());
+        }
+        self.point = point;
+        for sid in self.pages.clone() {
+            self.send_override(out, &sid)?;
+        }
+        Ok(())
+    }
     fn handle(&mut self, out: &mut impl Write, v: &Value) -> io::Result<()> {
         let params = &v["params"];
         match v["method"].as_str() {
@@ -402,9 +432,7 @@ impl Protocol {
                     }
                     return Ok(());
                 }
-                self.send(out,sid,"Emulation.setGeolocationOverride",json!({
-                    "latitude":self.point.latitude,"longitude":self.point.longitude,"accuracy":5000.0
-                }))?;
+                self.send_override(out, sid)?;
             }
             Some("Target.detachedFromTarget") => {
                 if let Some(sid) = params["sessionId"].as_str() {
@@ -427,9 +455,14 @@ impl Protocol {
                 if !v["result"].is_object() || v["result"]["errorText"].is_string() {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
-                if method == "Emulation.setGeolocationOverride" {
-                    self.pages.insert(sid.clone());
-                    self.send(out, &sid, "Runtime.runIfWaitingForDebugger", json!({}))?;
+                if method == "Emulation.setGeolocationOverride"
+                    || method == "Emulation.clearGeolocationOverride"
+                {
+                    // Only a freshly attached page is paused waiting;
+                    // a live point update must not resume it again.
+                    if self.pages.insert(sid.clone()) {
+                        self.send(out, &sid, "Runtime.runIfWaitingForDebugger", json!({}))?;
+                    }
                 }
                 // Only the test fixture navigates a tab, after both acks.
                 #[cfg(test)]
