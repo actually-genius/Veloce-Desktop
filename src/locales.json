@@ -2,7 +2,7 @@
  "fa": {
   "Google sign-in": "ورود به گوگل",
   "Maps in default browser": "نقشه در مرورگر پیش‌فرض",
-  "Google may block sign-in in the GPS window. These links use your default browser without the GPS override. Allowing location there can reveal your real position.": "گوگل ممکن است ورود در پنجرهٔ GPS را مسدود کند. این پیوندها در مرورگر پیش‌فرض و بدون شبیه‌سازی GPS باز می‌شوند. دادن اجازهٔ موقعیت در آن مرورگر ممکن است مکان واقعی شما را نشان دهد.",
+  "Google blocks sign-in in the simulated GPS window, so use these buttons instead: they open your default browser without the GPS override. Allowing location there can reveal your real position.": "گوگل ورود در پنجرهٔ شبیه‌سازی‌شدهٔ GPS را مسدود می‌کند، پس از این دکمه‌ها استفاده کنید: در مرورگر پیش‌فرض و بدون شبیه‌سازی GPS باز می‌شوند. دادن اجازهٔ موقعیت در آن مرورگر ممکن است مکان واقعی شما را نشان دهد.",
   "Could not open your default browser. Check your system browser settings and retry.": "مرورگر پیش‌فرض باز نشد. تنظیمات مرورگر پیش‌فرض سیستم را بررسی و دوباره امتحان کنید.",
   "Block web QUIC in VPN mode": "مسدود کردن QUIC وب در حالت VPN",
   "Try this if Maps or other sites keep loading. Rejects QUIC on UDP port 443 in the tunnel so browsers can retry over TCP. Reconnects the VPN.": "اگر نقشه یا سایت‌های دیگر در حال بارگذاری می‌مانند، این گزینه را امتحان کنید. در تونل، QUIC روی پورت ۴۴۳ UDP رد می‌شود تا مرورگر بتواند از TCP استفاده کند. VPN دوباره وصل می‌شود.",
@@ -854,7 +854,7 @@
  "ar": {
   "Google sign-in": "تسجيل الدخول إلى Google",
   "Maps in default browser": "الخرائط في المتصفح الافتراضي",
-  "Google may block sign-in in the GPS window. These links use your default browser without the GPS override. Allowing location there can reveal your real position.": "قد تمنع Google تسجيل الدخول في نافذة GPS. تفتح هذه الروابط في متصفحك الافتراضي من دون محاكاة الموقع. السماح بالوصول إلى الموقع هناك قد يكشف موقعك الحقيقي.",
+  "Google blocks sign-in in the simulated GPS window, so use these buttons instead: they open your default browser without the GPS override. Allowing location there can reveal your real position.": "تمنع Google تسجيل الدخول في نافذة GPS المحاكاة، لذا استخدم هذه الأزرار بدلًا من ذلك: تفتح متصفحك الافتراضي من دون محاكاة الموقع. السماح بالوصول إلى الموقع هناك قد يكشف موقعك الحقيقي.",
   "Could not open your default browser. Check your system browser settings and retry.": "تعذر فتح المتصفح الافتراضي. تحقق من إعدادات المتصفح في النظام وأعد المحاولة.",
   "Block web QUIC in VPN mode": "حظر QUIC للويب في وضع VPN",
   "Try this if Maps or other sites keep loading. Rejects QUIC on UDP port 443 in the tunnel so browsers can retry over TCP. Reconnects the VPN.": "جرّبه إذا استمر تحميل الخرائط أو مواقع أخرى. يرفض QUIC على منفذ UDP 443 في النفق ليمكن للمتصفح استخدام TCP. سيُعاد اتصال VPN.",
@@ -1706,7 +1706,7 @@
  "zh": {
   "Google sign-in": "登录 Google",
   "Maps in default browser": "在默认浏览器中打开地图",
-  "Google may block sign-in in the GPS window. These links use your default browser without the GPS override. Allowing location there can reveal your real position.": "Google 可能会阻止在 GPS 窗口中登录。这些链接将在默认浏览器中打开，且不会模拟 GPS 位置。在那里允许访问位置可能会暴露您的真实位置。",
+  "Google blocks sign-in in the simulated GPS window, so use these buttons instead: they open your default browser without the GPS override. Allowing location there can reveal your real position.": "Google 会阻止在模拟 GPS 窗口中登录，请改用这些按钮：它们将在默认浏览器中打开，且不会模拟 GPS 位置。在那里允许访问位置可能会暴露您的真实位置。",
   "Could not open your default browser. Check your system browser settings and retry.": "无法打开默认浏览器。请检查系统浏览器设置后重试。",
   "Block web QUIC in VPN mode": "在 VPN 模式下阻止网页 QUIC 流量",
   "Try this if Maps or other sites keep loading. Rejects QUIC on UDP port 443 in the tunnel so browsers can retry over TCP. Reconnects the VPN.": "若地图或其他网站一直在加载，请尝试此选项。拒绝隧道内 UDP 443 端口上的 QUIC 流量，让浏览器改用 TCP 重试。VPN 将重新连接。",
@@ -2558,7 +2558,7 @@
  "ru": {
   "Google sign-in": "Войти в Google",
   "Maps in default browser": "Карты в браузере по умолчанию",
-  "Google may block sign-in in the GPS window. These links use your default browser without the GPS override. Allowing location there can reveal your real position.": "Google может запретить вход в окне GPS. Эти ссылки открываются в браузере по умолчанию без подмены GPS. Разрешение на доступ к геоданным может раскрыть ваше реальное местоположение.",
+  "Google blocks sign-in in the simulated GPS window, so use these buttons instead: they open your default browser without the GPS override. Allowing location there can reveal your real position.": "Google блокирует вход в симулированном окне GPS, поэтому используйте эти кнопки: они открываются в браузере по умолчанию без подмены GPS. Разрешение на доступ к геоданным может раскрыть ваше реальное местоположение.",
   "Could not open your default browser. Check your system browser settings and retry.": "Не удалось открыть браузер по умолчанию. Проверьте настройки системы и повторите попытку.",
   "Block web QUIC in VPN mode": "Блокировать QUIC для веб-сайтов в режиме VPN",
   "Try this if Maps or other sites keep loading. Rejects QUIC on UDP port 443 in the tunnel so browsers can retry over TCP. Reconnects the VPN.": "Если карты или сайты долго загружаются, попробуйте отклонять QUIC на UDP-порту 443 в туннеле, чтобы браузер мог перейти на TCP. VPN переподключится.",
@@ -3410,7 +3410,7 @@
  "de": {
   "Google sign-in": "Bei Google anmelden",
   "Maps in default browser": "Maps im Standardbrowser",
-  "Google may block sign-in in the GPS window. These links use your default browser without the GPS override. Allowing location there can reveal your real position.": "Google kann die Anmeldung im GPS-Fenster blockieren. Diese Links öffnen sich im Standardbrowser ohne GPS-Simulation. Eine Standortfreigabe kann dort deinen echten Standort zeigen.",
+  "Google blocks sign-in in the simulated GPS window, so use these buttons instead: they open your default browser without the GPS override. Allowing location there can reveal your real position.": "Google blockiert die Anmeldung im simulierten GPS-Fenster, nutze stattdessen diese Buttons: Sie öffnen sich im Standardbrowser ohne GPS-Simulation. Eine Standortfreigabe kann dort deinen echten Standort zeigen.",
   "Could not open your default browser. Check your system browser settings and retry.": "Standardbrowser konnte nicht geöffnet werden. Prüfe die Systemeinstellungen und versuche es erneut.",
   "Block web QUIC in VPN mode": "Web-QUIC im VPN-Modus blockieren",
   "Try this if Maps or other sites keep loading. Rejects QUIC on UDP port 443 in the tunnel so browsers can retry over TCP. Reconnects the VPN.": "Bei Ladeproblemen mit Maps oder anderen Seiten ausprobieren. Lehnt QUIC im Tunnel auf UDP-Port 443 ab, damit Browser TCP versuchen können. Verbindet das VPN neu.",
@@ -4262,7 +4262,7 @@
  "tr": {
   "Google sign-in": "Google’da oturum aç",
   "Maps in default browser": "Varsayılan tarayıcıda Haritalar",
-  "Google may block sign-in in the GPS window. These links use your default browser without the GPS override. Allowing location there can reveal your real position.": "Google, GPS penceresinde oturum açmayı engelleyebilir. Bu bağlantılar GPS simülasyonu olmadan varsayılan tarayıcınızda açılır. Orada konuma izin vermek gerçek konumunuzu gösterebilir.",
+  "Google blocks sign-in in the simulated GPS window, so use these buttons instead: they open your default browser without the GPS override. Allowing location there can reveal your real position.": "Google, simüle edilmiş GPS penceresinde oturum açmayı engeller; bunun yerine bu düğmeleri kullanın: GPS simülasyonu olmadan varsayılan tarayıcınızda açılırlar. Orada konuma izin vermek gerçek konumunuzu gösterebilir.",
   "Could not open your default browser. Check your system browser settings and retry.": "Varsayılan tarayıcı açılamadı. Sistem tarayıcısı ayarlarını kontrol edip tekrar deneyin.",
   "Block web QUIC in VPN mode": "VPN modunda web QUIC trafiğini engelle",
   "Try this if Maps or other sites keep loading. Rejects QUIC on UDP port 443 in the tunnel so browsers can retry over TCP. Reconnects the VPN.": "Haritalar veya diğer siteler yüklenmede kalırsa deneyin. Tarayıcıların TCP ile tekrar denemesi için tünelde UDP 443 üzerindeki QUIC trafiğini reddeder. VPN yeniden bağlanır.",

@@ -184,7 +184,7 @@ export function GoogleBrowserActions({ t }: { t: T }) {
     <div className="gpsDetails gpsExternal">
       <p>
         {t(
-          "Google may block sign-in in the GPS window. These links use your default browser without the GPS override. Allowing location there can reveal your real position.",
+          "Google blocks sign-in in the simulated GPS window, so use these buttons instead: they open your default browser without the GPS override. Allowing location there can reveal your real position.",
         )}
       </p>
       <div className="gpsExternalActions">
